@@ -20,6 +20,11 @@ export const CreateSalaryComponentSchema = z.object({
   amountOrPercentage: zPositiveDecimalString,
   applicabilityRules: z.string().optional().nullable(),
   isActive: z.boolean().default(true),
+  attendanceDependent: z.boolean().default(true),
+  includeInGross: z.boolean().default(true),
+  pfApplicable: z.boolean().default(false),
+  esiApplicable: z.boolean().default(false),
+  ptApplicable: z.boolean().default(false),
 });
 
 export const CreateSalaryStructureSchema = z.object({

@@ -9,6 +9,11 @@ export const AttendanceStatusEnum = z.enum([
   'rest_day',
 ]);
 
+export const LeaveClassificationEnum = z.enum([
+  'PAID_LEAVE',
+  'UNPAID_LEAVE',
+]);
+
 export const AttendanceSourceEnum = z.enum([
   'MANUAL',
   'TRIP_DERIVED',
@@ -16,12 +21,14 @@ export const AttendanceSourceEnum = z.enum([
 ]);
 
 export type AttendanceStatus = z.infer<typeof AttendanceStatusEnum>;
+export type LeaveClassification = z.infer<typeof LeaveClassificationEnum>;
 export type AttendanceSource = z.infer<typeof AttendanceSourceEnum>;
 
 export const markAttendanceSchema = z.object({
   driverId: zUuid,
   attendanceDate: zDateOnlyString,
   status: AttendanceStatusEnum,
+  leaveClassification: LeaveClassificationEnum.optional().nullable(),
   checkInTime: zIsoDateTimeString.optional().nullable(),
   checkOutTime: zIsoDateTimeString.optional().nullable(),
   source: AttendanceSourceEnum.optional().default('MANUAL'),
@@ -32,6 +39,7 @@ export const markAttendanceSchema = z.object({
 export const bulkMarkAttendanceItemSchema = z.object({
   driverId: zUuid,
   status: AttendanceStatusEnum,
+  leaveClassification: LeaveClassificationEnum.optional().nullable(),
   checkInTime: zIsoDateTimeString.optional().nullable(),
   checkOutTime: zIsoDateTimeString.optional().nullable(),
   source: AttendanceSourceEnum.optional().default('MANUAL'),
@@ -46,6 +54,7 @@ export const bulkMarkAttendanceSchema = z.object({
 
 export const updateAttendanceSchema = z.object({
   status: AttendanceStatusEnum.optional(),
+  leaveClassification: LeaveClassificationEnum.optional().nullable(),
   checkInTime: zIsoDateTimeString.optional().nullable(),
   checkOutTime: zIsoDateTimeString.optional().nullable(),
   remarks: z.string().max(1000).optional().nullable(),
@@ -86,6 +95,7 @@ export interface AttendanceResponseDTO {
   driverName: string;
   attendanceDate: string;
   status: AttendanceStatus;
+  leaveClassification?: LeaveClassification | null;
   checkInTime: string | null;
   checkOutTime: string | null;
   source: AttendanceSource;

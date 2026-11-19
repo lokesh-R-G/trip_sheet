@@ -37,6 +37,7 @@ model Driver {
   trips              Trip[]
   payrollRecords     PayrollRecord[]
   attendances        DriverAttendance[]
+  statutoryProfile   DriverStatutoryProfile?
 
   @@index([status])
   @@index([currentVehicleId])
@@ -61,15 +62,20 @@ model SalaryStructure {
 }
 
 model SalaryComponent {
-  id                 String   @id @default(uuid()) @db.Uuid
-  salaryStructureId  String   @map("salary_structure_id") @db.Uuid
-  name               String   @db.VarChar(100)
-  category           String   @db.VarChar(50) // basic, allowance, bata, statutory_deduction, other
-  type               String   @db.VarChar(20) // earning, deduction
-  calculationType    String   @map("calculation_type") @db.VarChar(20) // fixed, percentage
-  amountOrPercentage Decimal  @map("amount_or_percentage") @db.Decimal(12, 2)
-  applicabilityRules String?  @map("applicability_rules") @db.Text
-  isActive           Boolean  @default(true) @map("is_active")
+  id                   String   @id @default(uuid()) @db.Uuid
+  salaryStructureId    String   @map("salary_structure_id") @db.Uuid
+  name                 String   @db.VarChar(100)
+  category             String   @db.VarChar(50) // basic, allowance, bata, statutory_deduction, other
+  type                 String   @db.VarChar(20) // earning, deduction
+  calculationType      String   @map("calculation_type") @db.VarChar(20) // fixed, percentage
+  amountOrPercentage   Decimal  @map("amount_or_percentage") @db.Decimal(12, 2)
+  applicabilityRules   String?  @map("applicability_rules") @db.Text
+  isActive             Boolean  @default(true) @map("is_active")
+  attendanceDependent  Boolean  @default(true) @map("attendance_dependent")
+  includeInGross       Boolean  @default(true) @map("include_in_gross")
+  pfApplicable         Boolean  @default(false) @map("pf_applicable")
+  esiApplicable        Boolean  @default(false) @map("esi_applicable")
+  ptApplicable         Boolean  @default(false) @map("pt_applicable")
 
   // Relations
   salaryStructure SalaryStructure @relation(fields: [salaryStructureId], references: [id], onDelete: Cascade)
@@ -97,18 +103,19 @@ model DriverSalaryAssignment {
 }
 
 model DriverAttendance {
-  id             String    @id @default(uuid()) @db.Uuid
-  driverId       String    @map("driver_id") @db.Uuid
-  attendanceDate DateTime  @map("attendance_date") @db.Date
-  status         String    @db.VarChar(30) // present, absent, half_day, on_leave, rest_day
-  checkInTime    DateTime? @map("check_in_time") @db.Timestamptz(6)
-  checkOutTime   DateTime? @map("check_out_time") @db.Timestamptz(6)
-  source         String    @default("MANUAL") @db.VarChar(30) // MANUAL, TRIP_DERIVED, IMPORT
-  remarks        String?   @db.Text
-  markedBy       String    @map("marked_by") @db.VarChar(100)
-  approvedBy     String?   @map("approved_by") @db.VarChar(100)
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                  String    @id @default(uuid()) @db.Uuid
+  driverId            String    @map("driver_id") @db.Uuid
+  attendanceDate      DateTime  @map("attendance_date") @db.Date
+  status              String    @db.VarChar(30) // present, absent, half_day, on_leave, rest_day
+  leaveClassification String?   @map("leave_classification") @db.VarChar(30) // PAID_LEAVE, UNPAID_LEAVE
+  checkInTime         DateTime? @map("check_in_time") @db.Timestamptz(6)
+  checkOutTime        DateTime? @map("check_out_time") @db.Timestamptz(6)
+  source              String    @default("MANUAL") @db.VarChar(30) // MANUAL, TRIP_DERIVED, IMPORT
+  remarks             String?   @db.Text
+  markedBy            String    @map("marked_by") @db.VarChar(100)
+  approvedBy          String?   @map("approved_by") @db.VarChar(100)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   driver Driver @relation(fields: [driverId], references: [id], onDelete: Restrict)
@@ -118,6 +125,35 @@ model DriverAttendance {
   @@index([status])
   @@index([driverId, attendanceDate])
   @@map("driver_attendances")
+}
+
+model DriverStatutoryProfile {
+  id                       String    @id @default(uuid()) @db.Uuid
+  driverId                 String    @unique @map("driver_id") @db.Uuid
+  pfEnabled                Boolean   @default(true) @map("pf_enabled")
+  usePfCeiling             Boolean   @default(true) @map("use_pf_ceiling")
+  pfCeilingAmount          Decimal?  @map("pf_ceiling_amount") @db.Decimal(12, 2)
+  isFresher                Boolean   @default(true) @map("is_fresher")
+  isExistingPensionMember  Boolean   @default(false) @map("is_existing_pension_member")
+  wantsPf                  Boolean   @default(true) @map("wants_pf")
+  wantsPension             Boolean   @default(true) @map("wants_pension")
+  esiEnabled               Boolean   @default(true) @map("esi_enabled")
+  ptEnabled                Boolean   @default(false) @map("pt_enabled")
+  ptState                  String?   @map("pt_state") @db.VarChar(50)
+  uanNumber                String?   @map("uan_number") @db.VarChar(50)
+  esiNumber                String?   @map("esi_number") @db.VarChar(50)
+  effectiveFrom            DateTime  @default(now()) @map("effective_from") @db.Date
+  effectiveTo              DateTime? @map("effective_to") @db.Date
+  status                   String    @default("active") @db.VarChar(20)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@index([effectiveFrom])
+  @@map("driver_statutory_profiles")
 }
 
 // ========================================================
@@ -530,6 +566,8 @@ model PayrollRun {
   month                  String    @unique @db.VarChar(7) // YYYY-MM
   generatedDate          DateTime  @map("generated_date") @db.Timestamptz(6)
   status                 String    @db.VarChar(30) // draft, under_review, approved, finalized
+  calculationMethod      String    @default("Fixed 30 Days") @map("calculation_method") @db.VarChar(50)
+  roundOffMethod         String    @default("Nearest Rupee") @map("round_off_method") @db.VarChar(50)
   totalEligibleDrivers   Int       @map("total_eligible_drivers")
   totalGrossEarnings     Decimal   @map("total_gross_earnings") @db.Decimal(14, 2)
   totalDeductions        Decimal   @map("total_deductions") @db.Decimal(14, 2)
@@ -564,6 +602,24 @@ model PayrollRecord {
   otherDeductions      Decimal  @map("other_deductions") @db.Decimal(12, 2)
   totalDeductions      Decimal  @map("total_deductions") @db.Decimal(12, 2)
   netPayable           Decimal  @map("net_payable") @db.Decimal(12, 2)
+  
+  // Attendance & Proration Snapshot
+  payableDays          Decimal  @default(30.00) @map("payable_days") @db.Decimal(5, 2)
+  lopDays              Decimal  @default(0.00) @map("lop_days") @db.Decimal(5, 2)
+  salaryDivisor        Decimal  @default(30.00) @map("salary_divisor") @db.Decimal(5, 2)
+  
+  // Statutory Breakdown Snapshot
+  pfGross              Decimal  @default(0.00) @map("pf_gross") @db.Decimal(12, 2)
+  employeePf           Decimal  @default(0.00) @map("employee_pf") @db.Decimal(12, 2)
+  employerPf           Decimal  @default(0.00) @map("employer_pf") @db.Decimal(12, 2)
+  employerPension      Decimal  @default(0.00) @map("employer_pension") @db.Decimal(12, 2)
+  pfAdminCharges       Decimal  @default(0.00) @map("pf_admin_charges") @db.Decimal(12, 2)
+  edli                 Decimal  @default(0.00) @map("edli") @db.Decimal(12, 2)
+  esiGross             Decimal  @default(0.00) @map("esi_gross") @db.Decimal(12, 2)
+  employeeEsi          Decimal  @default(0.00) @map("employee_esi") @db.Decimal(12, 2)
+  employerEsi          Decimal  @default(0.00) @map("employer_esi") @db.Decimal(12, 2)
+  professionalTax      Decimal  @default(0.00) @map("professional_tax") @db.Decimal(12, 2)
+  
   approvalStatus       String   @map("approval_status") @db.VarChar(30) // pending, approved, on_hold
   paymentStatus        String   @map("payment_status") @db.VarChar(30) // unpaid, processing, paid
   paymentReference     String?  @map("payment_reference") @db.VarChar(100)

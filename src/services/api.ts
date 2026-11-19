@@ -422,10 +422,16 @@ export const payrollApi = {
   getByMonth: async (month: string) => {
     return request<any>(`/payroll/month/${month}`);
   },
-  generate: async (month: string) => {
+  generate: async (month: string, options?: { calculationMethod?: string; roundOffMethod?: string; pfCeilingAmount?: number }) => {
     return request<any>('/payroll/generate', {
       method: 'POST',
-      body: JSON.stringify({ month }),
+      body: JSON.stringify({ month, ...options }),
+    });
+  },
+  approveRecord: async (recordId: string, notes?: string) => {
+    return request<any>(`/payroll/records/${recordId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
     });
   },
   finalize: async (id: string) => {

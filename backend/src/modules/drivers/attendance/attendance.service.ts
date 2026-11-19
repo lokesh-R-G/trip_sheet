@@ -62,6 +62,7 @@ export class AttendanceService {
           driver: { connect: { id: data.driverId } },
           attendanceDate,
           status: data.status,
+          leaveClassification: data.leaveClassification || null,
           checkInTime: data.checkInTime ? new Date(data.checkInTime) : null,
           checkOutTime: data.checkOutTime ? new Date(data.checkOutTime) : null,
           source: data.source || 'MANUAL',
@@ -79,6 +80,7 @@ export class AttendanceService {
           driverId: record.driverId,
           attendanceDate: data.attendanceDate,
           status: record.status,
+          leaveClassification: (record as any).leaveClassification,
           source: record.source,
           checkInTime: record.checkInTime,
           checkOutTime: record.checkOutTime,
@@ -207,6 +209,7 @@ export class AttendanceService {
     const updated = await runInTransaction(async (tx) => {
       const updatePayload: any = {};
       if (data.status !== undefined) updatePayload.status = data.status;
+      if (data.leaveClassification !== undefined) updatePayload.leaveClassification = data.leaveClassification;
       if (data.checkInTime !== undefined) updatePayload.checkInTime = data.checkInTime ? new Date(data.checkInTime) : null;
       if (data.checkOutTime !== undefined) updatePayload.checkOutTime = data.checkOutTime ? new Date(data.checkOutTime) : null;
       if (data.remarks !== undefined) updatePayload.remarks = data.remarks;
@@ -219,6 +222,7 @@ export class AttendanceService {
         .setAction('ATTENDANCE_CORRECTED')
         .setPreviousValue({
           status: existing.status,
+          leaveClassification: (existing as any).leaveClassification,
           checkInTime: existing.checkInTime,
           checkOutTime: existing.checkOutTime,
           remarks: existing.remarks,
@@ -226,6 +230,7 @@ export class AttendanceService {
         })
         .setNewValue({
           status: record.status,
+          leaveClassification: (record as any).leaveClassification,
           checkInTime: record.checkInTime,
           checkOutTime: record.checkOutTime,
           remarks: record.remarks,
@@ -345,6 +350,7 @@ export class AttendanceService {
       driverName: record.driver.fullName,
       attendanceDate: record.attendanceDate.toISOString().split('T')[0],
       status: record.status as any,
+      leaveClassification: (record as any).leaveClassification || null,
       checkInTime: record.checkInTime ? record.checkInTime.toISOString() : null,
       checkOutTime: record.checkOutTime ? record.checkOutTime.toISOString() : null,
       source: record.source as any,

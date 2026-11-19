@@ -78,7 +78,8 @@ interface FleetStoreContextType {
   updateBenchmark: (id: string, updates: Partial<MileageBenchmark>) => Promise<void>;
 
   // Payroll
-  generatePayrollForMonth: (month: string) => Promise<PayrollRun | null>;
+  generatePayrollForMonth: (month: string, options?: { calculationMethod?: string; roundOffMethod?: string; pfCeilingAmount?: number }) => Promise<PayrollRun | null>;
+  approvePayrollRecord: (recordId: string, notes?: string) => Promise<void>;
   finalizePayrollRun: (runId: string) => Promise<void>;
 
   // TLCM Integration
@@ -495,6 +496,8 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             month: r.month,
             generatedDate: r.generatedDate || new Date().toISOString(),
             status: r.status,
+            calculationMethod: r.calculationMethod,
+            roundOffMethod: r.roundOffMethod,
             totalEligibleDrivers: Number(r.totalEligibleDrivers || 0),
             totalGrossEarnings: Number(r.totalGrossEarnings || 0),
             totalDeductions: Number(r.totalDeductions || 0),
@@ -518,8 +521,20 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               otherDeductions: Number(rec.otherDeductions || 0),
               totalDeductions: Number(rec.totalDeductions || 0),
               netPayable: Number(rec.netPayable || 0),
+              payableDays: Number(rec.payableDays ?? 30),
+              lopDays: Number(rec.lopDays ?? 0),
+              salaryDivisor: Number(rec.salaryDivisor ?? 30),
+              pfGross: Number(rec.pfGross || 0),
+              employeePf: Number(rec.employeePf || 0),
+              employerPf: Number(rec.employerPf || 0),
+              employerPension: Number(rec.employerPension || 0),
+              esiGross: Number(rec.esiGross || 0),
+              employeeEsi: Number(rec.employeeEsi || 0),
+              employerEsi: Number(rec.employerEsi || 0),
+              professionalTax: Number(rec.professionalTax || 0),
               approvalStatus: rec.approvalStatus,
               paymentStatus: rec.paymentStatus,
+              lineItems: rec.lineItems || [],
               warnings: rec.warnings || [],
             })),
           }))
@@ -899,14 +914,24 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   // 9. PAYROLL
-  const generatePayrollForMonth = async (month: string): Promise<PayrollRun | null> => {
+  const generatePayrollForMonth = async (month: string, options?: { calculationMethod?: string; roundOffMethod?: string; pfCeilingAmount?: number }): Promise<PayrollRun | null> => {
     try {
-      const res = await payrollApi.generate(month);
+      const res = await payrollApi.generate(month, options);
       await refreshPayrollRuns();
       return res;
     } catch (err) {
       console.error('Failed to generate payroll:', err);
-      return null;
+      throw err;
+    }
+  };
+
+  const approvePayrollRecord = async (recordId: string, notes?: string) => {
+    try {
+      await payrollApi.approveRecord(recordId, notes);
+      await refreshPayrollRuns();
+    } catch (err) {
+      console.error('Failed to approve payroll record:', err);
+      throw err;
     }
   };
 
@@ -916,6 +941,7 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       await refreshPayrollRuns();
     } catch (err) {
       console.error('Failed to finalize payroll run:', err);
+      throw err;
     }
   };
 
@@ -990,6 +1016,7 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         addBenchmark,
         updateBenchmark,
         generatePayrollForMonth,
+        approvePayrollRecord,
         finalizePayrollRun,
         retryIntegrationJob,
         syncVehicleMaster,

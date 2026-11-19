@@ -318,6 +318,24 @@ export interface PayrollRecord {
   otherDeductions: number;
   totalDeductions: number;
   netPayable: number;
+  
+  // Attendance & Proration Snapshot
+  payableDays?: number;
+  lopDays?: number;
+  salaryDivisor?: number;
+  
+  // Statutory Deductions Breakdown
+  pfGross?: number;
+  employeePf?: number;
+  employerPf?: number;
+  employerPension?: number;
+  pfAdminCharges?: number;
+  edli?: number;
+  esiGross?: number;
+  employeeEsi?: number;
+  employerEsi?: number;
+  professionalTax?: number;
+
   approvalStatus: 'pending' | 'approved' | 'on_hold';
   paymentStatus: 'unpaid' | 'processing' | 'paid';
   paymentReference?: string;
@@ -330,6 +348,8 @@ export interface PayrollRun {
   month: string; // e.g. "2026-10"
   generatedDate: string;
   status: PayrollStatus;
+  calculationMethod?: string;
+  roundOffMethod?: string;
   totalEligibleDrivers: number;
   totalGrossEarnings: number;
   totalDeductions: number;
