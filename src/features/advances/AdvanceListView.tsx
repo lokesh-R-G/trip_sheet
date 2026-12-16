@@ -1,19 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useFleetStore } from '../../services/store';
 import { advanceApi, settlementApi } from '../../services/api';
-import { DriverAdvance, AdvanceType } from '../../types';
+import { DriverAdvance, AdvanceType, DriverLedgerSummary } from '../../types';
+import { DriverLedgerView } from './DriverLedgerView';
 import { DataTable, Column } from '../../components/common/DataTable';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
 import { formatCurrency, formatDate } from '../../utils/formatters';
-import { HandCoins, Plus, ArrowUpRight, CheckCircle2, ShieldCheck, DollarSign } from 'lucide-react';
+import { HandCoins, Plus, ArrowUpRight, CheckCircle2, ShieldCheck, DollarSign, RotateCcw, AlertCircle } from 'lucide-react';
 
 export const AdvanceListView: React.FC = () => {
-  const { advances, drivers, vehicles, trips, issueAdvance, recordSettlementReturn, refreshAdvances, refreshTrips } = useFleetStore();
+  const { advances, drivers, vehicles, trips, refreshAdvances, refreshTrips, refreshDrivers } = useFleetStore();
+
+  const [viewMode, setViewMode] = useState<'ledger' | 'transactions'>('ledger');
+  const [ledgerDriverId, setLedgerDriverId] = useState<string>(drivers[0]?.id || '');
+  const [ledgerRefreshToken, setLedgerRefreshToken] = useState<number>(0);
+
+  const [driverSummaries, setDriverSummaries] = useState<Record<string, DriverLedgerSummary>>({});
+  const [summaryError, setSummaryError] = useState<string | null>(null);
 
   const [isIssueModalOpen, setIsIssueModalOpen] = useState(false);
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [selectedAdvance, setSelectedAdvance] = useState<DriverAdvance | null>(null);
+  const [returnDriverId, setReturnDriverId] = useState<string>('');
+  const [returnDriverName, setReturnDriverName] = useState<string>('');
+  const [returnMaxBalance, setReturnMaxBalance] = useState<number>(0);
   const [returnAmount, setReturnAmount] = useState<number>(0);
   const [feedback, setFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -21,11 +32,38 @@ export const AdvanceListView: React.FC = () => {
   // Form states for issuing advance
   const [driverId, setDriverId] = useState(drivers[0]?.id || '');
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!driverId && drivers.length > 0) {
       setDriverId(drivers[0].id);
     }
-  }, [drivers, driverId]);
+    if (!ledgerDriverId && drivers.length > 0) {
+      setLedgerDriverId(drivers[0].id);
+    }
+  }, [drivers, driverId, ledgerDriverId]);
+
+  const fetchAllSummaries = useCallback(async () => {
+    if (drivers.length === 0) return;
+    try {
+      setSummaryError(null);
+      const entries = await Promise.all(
+        drivers.map(async (d) => {
+          const summary = await advanceApi.getDriverSummary(d.id);
+          return [d.id, summary] as const;
+        })
+      );
+      const map: Record<string, DriverLedgerSummary> = {};
+      for (const [id, sum] of entries) {
+        map[id] = sum;
+      }
+      setDriverSummaries(map);
+    } catch (err: any) {
+      setSummaryError(err?.message || 'Unable to fetch authoritative driver ledger summaries.');
+    }
+  }, [drivers]);
+
+  useEffect(() => {
+    fetchAllSummaries();
+  }, [fetchAllSummaries, advances.length]);
 
   const [vehicleId, setVehicleId] = useState('');
   const [tripId, setTripId] = useState('');
@@ -36,10 +74,21 @@ export const AdvanceListView: React.FC = () => {
   const [advanceDate, setAdvanceDate] = useState(new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState('');
 
-  const totalIssued = advances.reduce((sum, a) => sum + a.advanceAmount, 0);
-  const totalAllocatedExpenses = advances.reduce((sum, a) => sum + a.approvedExpensesAllocated, 0);
-  const totalReturned = advances.reduce((sum, a) => sum + a.amountReturned, 0);
-  const totalOutstanding = advances.reduce((sum, a) => sum + a.outstandingBalance, 0);
+  const summaryValues = Object.values(driverSummaries);
+  const totalIssued = summaryValues.reduce((s, v) => s + Number(v.totalAdvancesIssued || 0), 0);
+  const totalApprovedExpenses = summaryValues.reduce((s, v) => s + Number(v.totalApprovedExpenses || 0), 0);
+  const totalPendingExpenses = summaryValues.reduce((s, v) => s + Number(v.pendingExpensesTotal || 0), 0);
+  const totalReturned = summaryValues.reduce((s, v) => s + Number(v.totalCashReturns || 0), 0);
+  const totalPayrollRecoveries = summaryValues.reduce((s, v) => s + Number(v.totalPayrollRecoveries || 0), 0);
+  // Do not net negative balances against positive outstanding balances
+  const totalOutstanding = summaryValues.reduce((s, v) => {
+    const bal = Number(v.netOutstandingBalance || 0);
+    return bal > 0 ? s + bal : s;
+  }, 0);
+  const totalOwedToDrivers = summaryValues.reduce((s, v) => {
+    const bal = Number(v.netOutstandingBalance || 0);
+    return bal < 0 ? s + Math.abs(bal) : s;
+  }, 0);
 
   const handleIssueSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,17 +109,8 @@ export const AdvanceListView: React.FC = () => {
         notes: notes.trim() || null,
       });
 
-      // If tied to trip, allocate advance to the trip
-      if (tripId) {
-        try {
-          await advanceApi.allocateToTrip(tripId, advanceAmount);
-        } catch (allocErr) {
-          console.warn('Advance allocation note:', allocErr);
-        }
-      }
-
-      await refreshAdvances();
-      await refreshTrips();
+      await Promise.all([refreshAdvances(), refreshTrips(), refreshDrivers(), fetchAllSummaries()]);
+      setLedgerRefreshToken((t) => t + 1);
       setFeedback({ message: `Successfully issued advance of ₹${advanceAmount} to driver.`, type: 'success' });
       setIsIssueModalOpen(false);
       setNotes('');
@@ -82,19 +122,31 @@ export const AdvanceListView: React.FC = () => {
     }
   };
 
-  const handleOpenReturnModal = (adv: DriverAdvance) => {
-    setSelectedAdvance(adv);
-    setReturnAmount(adv.outstandingBalance);
-    setIsReturnModalOpen(true);
+  const handleOpenReturnModal = async (adv: DriverAdvance | null, targetDriverId?: string) => {
+    const dId = adv?.driverId || targetDriverId || ledgerDriverId;
+    if (!dId) return;
+    const drv = drivers.find((d) => d.id === dId);
+    try {
+      const sum = await advanceApi.getDriverSummary(dId);
+      const maxBal = Math.max(0, Number(sum.netOutstandingBalance || 0));
+      setSelectedAdvance(adv);
+      setReturnDriverId(dId);
+      setReturnDriverName(adv?.driverName || drv?.fullName || 'Driver');
+      setReturnMaxBalance(maxBal);
+      setReturnAmount(maxBal);
+      setIsReturnModalOpen(true);
+    } catch (err: any) {
+      setFeedback({ message: err?.message || 'Failed to verify driver outstanding balance.', type: 'error' });
+    }
   };
 
   const handleConfirmReturn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedAdvance || returnAmount <= 0 || isSubmitting) return;
+    if (!returnDriverId || returnAmount <= 0 || isSubmitting) return;
 
     try {
       setIsSubmitting(true);
-      if (selectedAdvance.tripId) {
+      if (selectedAdvance?.tripId) {
         await settlementApi.recordCashReturn(selectedAdvance.tripId, {
           amount: Number(returnAmount),
           referenceNumber: `RET-${Date.now().toString().slice(-6)}`,
@@ -104,19 +156,19 @@ export const AdvanceListView: React.FC = () => {
         });
       } else {
         await advanceApi.create({
-          driverId: selectedAdvance.driverId,
+          driverId: returnDriverId,
           referenceNumber: `RET-${Date.now().toString().slice(-6)}`,
           transactionDate: new Date().toISOString().split('T')[0],
           transactionType: 'cash_return',
           amount: Number(returnAmount),
           currency: 'INR',
           paymentMethod: 'cash',
-          notes: 'Cash return for unallocated driver advance',
+          notes: 'Driver-level cash return against continuous advance ledger',
         });
       }
 
-      await refreshAdvances();
-      await refreshTrips();
+      await Promise.all([refreshAdvances(), refreshTrips(), refreshDrivers(), fetchAllSummaries()]);
+      setLedgerRefreshToken((t) => t + 1);
       setFeedback({ message: `Recorded cash return of ₹${returnAmount}.`, type: 'success' });
       setIsReturnModalOpen(false);
     } catch (err: any) {
@@ -217,46 +269,66 @@ export const AdvanceListView: React.FC = () => {
       key: 'actions',
       header: 'Actions',
       align: 'right',
-      render: a => (
-        <div className="flex items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
-          {a.outstandingBalance > 0 && a.tripId && (
-            <button
-              onClick={() => handleOpenReturnModal(a)}
-              className="px-2.5 py-1 bg-white border border-gray-300 hover:bg-emerald-50 hover:text-emerald-800 text-gray-700 rounded text-[11px] font-semibold transition-colors"
-            >
-              Record Return
-            </button>
-          )}
-        </div>
-      )
+      render: a => {
+        const drvBal = Number(driverSummaries[a.driverId]?.netOutstandingBalance ?? 0);
+        return (
+          <div className="flex items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
+            {drvBal > 0 && a.status === 'active' && a.advanceAmount > 0 && (
+              <button
+                onClick={() => handleOpenReturnModal(a)}
+                className="px-2.5 py-1 bg-white border border-gray-300 hover:bg-emerald-50 hover:text-emerald-800 text-gray-700 rounded text-[11px] font-semibold transition-colors"
+              >
+                Record Return
+              </button>
+            )}
+          </div>
+        );
+      }
     }
   ];
 
   return (
     <div className="space-y-5">
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
-          <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Total Advances Issued</span>
-          <div className="text-xl font-bold text-gray-900 mt-1">{formatCurrency(totalIssued)}</div>
-          <span className="text-xs text-gray-400">{advances.length} transactions</span>
+      {/* Summary Cards (Backend-Derived) */}
+      {summaryError ? (
+        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{summaryError}</span>
         </div>
-        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
-          <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Approved Expenses Settled</span>
-          <div className="text-xl font-bold text-emerald-700 mt-1">{formatCurrency(totalAllocatedExpenses)}</div>
-          <span className="text-xs text-gray-400">Reconciled against slips</span>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-xs">
+            <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Advances Issued</span>
+            <div className="text-lg font-bold text-gray-900 mt-1">{formatCurrency(totalIssued)}</div>
+            <span className="text-[11px] text-gray-400">Authoritative debits</span>
+          </div>
+          <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-xs">
+            <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Approved Expenses</span>
+            <div className="text-lg font-bold text-emerald-700 mt-1">{formatCurrency(totalApprovedExpenses)}</div>
+            <span className="text-[11px] text-amber-700">Pending: {formatCurrency(totalPendingExpenses)}</span>
+          </div>
+          <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-xs">
+            <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Cash Returned</span>
+            <div className="text-lg font-bold text-blue-700 mt-1">{formatCurrency(totalReturned)}</div>
+            <span className="text-[11px] text-gray-400">Credited to treasury</span>
+          </div>
+          <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-xs">
+            <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Salary Recoveries</span>
+            <div className="text-lg font-bold text-purple-700 mt-1">{formatCurrency(totalPayrollRecoveries)}</div>
+            <span className="text-[11px] text-gray-400">Posted payroll credits</span>
+          </div>
+          <div className="bg-white p-3.5 rounded-xl border border-rose-200 bg-rose-50/20 shadow-xs">
+            <span className="text-[10px] font-semibold text-rose-700 uppercase tracking-wider">Outstanding Advances</span>
+            <div className="text-lg font-bold text-rose-700 mt-1">{formatCurrency(totalOutstanding)}</div>
+            <span className="text-[11px] text-rose-600">Recoverable from drivers</span>
+          </div>
+          <div className="bg-white p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/20 shadow-xs">
+            <span className="text-[10px] font-semibold text-emerald-800 uppercase tracking-wider">Owed to Drivers</span>
+            <div className="text-lg font-bold text-emerald-800 mt-1">{formatCurrency(totalOwedToDrivers)}</div>
+            <span className="text-[11px] text-emerald-700">Company liability</span>
+          </div>
         </div>
-        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
-          <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Cash Returned by Drivers</span>
-          <div className="text-xl font-bold text-blue-700 mt-1">{formatCurrency(totalReturned)}</div>
-          <span className="text-xs text-gray-400">Credited to treasury</span>
-        </div>
-        <div className="bg-white p-4 rounded-xl border border-rose-200 bg-rose-50/20 shadow-xs">
-          <span className="text-[11px] font-semibold text-rose-700 uppercase tracking-wider">Outstanding Driver Advances</span>
-          <div className="text-xl font-bold text-rose-700 mt-1">{formatCurrency(totalOutstanding)}</div>
-          <span className="text-xs text-rose-600">Active ledger balances</span>
-        </div>
-      </div>
+      )}
 
       {/* Feedback Alert */}
       {feedback && (
@@ -273,34 +345,95 @@ export const AdvanceListView: React.FC = () => {
       )}
 
       {/* Table & Actions */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-gray-900 tracking-tight">Driver Advance Ledger</h2>
+          <h2 className="text-base font-bold text-gray-900 tracking-tight">Continuous Driver Advance Ledger</h2>
           <p className="text-xs text-gray-500">
-            Rule 3 & 14: Every advance is an independent transaction; outstanding advances are not automatic salary deductions.
+            Driver-owned continuous advance & expense ledger across trips. Trip completion does not close driver balances.
           </p>
         </div>
 
-        <button
-          onClick={() => setIsIssueModalOpen(true)}
-          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Disburse Driver Advance</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-gray-300 bg-white p-0.5 text-xs">
+            <button
+              onClick={() => setViewMode('ledger')}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                viewMode === 'ledger' ? 'bg-emerald-700 text-white' : 'text-gray-600 hover:bg-gray-100'
+              }`}
+            >
+              Driver Ledger
+            </button>
+            <button
+              onClick={() => setViewMode('transactions')}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                viewMode === 'transactions' ? 'bg-emerald-700 text-white' : 'text-gray-600 hover:bg-gray-100'
+              }`}
+            >
+              All Transactions ({advances.length})
+            </button>
+          </div>
+
+          {viewMode === 'ledger' && ledgerDriverId && (
+            <button
+              onClick={() => handleOpenReturnModal(null, ledgerDriverId)}
+              className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Record Cash Return</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => setIsIssueModalOpen(true)}
+            className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Disburse Driver Advance</span>
+          </button>
+        </div>
       </div>
 
-      <DataTable
-        data={advances}
-        columns={columns}
-        searchPlaceholder="Search by reference #, driver name, or trip #..."
-        searchFilter={(a, q) =>
-          a.referenceNumber.toLowerCase().includes(q) ||
-          a.driverName.toLowerCase().includes(q) ||
-          a.driverNumber.toLowerCase().includes(q) ||
-          (a.tripNumber?.toLowerCase().includes(q) ?? false)
-        }
-      />
+      {viewMode === 'ledger' ? (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-xs">
+            <label className="font-semibold text-gray-700">Select Driver:</label>
+            <select
+              value={ledgerDriverId}
+              onChange={(e) => setLedgerDriverId(e.target.value)}
+              className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-xs font-medium min-w-[240px]"
+            >
+              {drivers.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.fullName} ({d.driverNumber})
+                </option>
+              ))}
+            </select>
+          </div>
+          {ledgerDriverId ? (
+            <DriverLedgerView
+              driverId={ledgerDriverId}
+              driverName={drivers.find((d) => d.id === ledgerDriverId)?.fullName}
+              refreshToken={ledgerRefreshToken}
+            />
+          ) : (
+            <div className="p-6 text-center text-xs text-gray-500 bg-white rounded-xl border border-gray-200">
+              No drivers available.
+            </div>
+          )}
+        </div>
+      ) : (
+        <DataTable
+          data={advances}
+          columns={columns}
+          searchPlaceholder="Search by reference #, driver name, or trip #..."
+          searchFilter={(a, q) =>
+            a.referenceNumber.toLowerCase().includes(q) ||
+            a.driverName.toLowerCase().includes(q) ||
+            a.driverNumber.toLowerCase().includes(q) ||
+            (a.tripNumber?.toLowerCase().includes(q) ?? false)
+          }
+        />
+      )}
 
       {/* Modal: Issue Advance */}
       <Modal
@@ -456,19 +589,21 @@ export const AdvanceListView: React.FC = () => {
       <Modal
         isOpen={isReturnModalOpen}
         onClose={() => setIsReturnModalOpen(false)}
-        title="Record Advance Return"
-        subtitle="Driver returning unspent advance balance to company treasury."
+        title="Record Cash Return"
+        subtitle={`${returnDriverName} returning unspent advance balance to company treasury.`}
         maxWidth="sm"
       >
         <form onSubmit={handleConfirmReturn} className="space-y-4 text-xs">
           <div>
             <label className="block font-semibold text-gray-700 mb-1">
-              Outstanding Advance: {formatCurrency(selectedAdvance?.outstandingBalance || 0)}
+              Available Returnable Driver Balance: {formatCurrency(returnMaxBalance)}
             </label>
             <input
               type="number"
               required
-              max={selectedAdvance?.outstandingBalance || 0}
+              min={0.01}
+              step="0.01"
+              max={returnMaxBalance}
               value={returnAmount}
               onChange={e => setReturnAmount(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:border-emerald-600 font-mono font-bold text-sm"
@@ -476,7 +611,7 @@ export const AdvanceListView: React.FC = () => {
           </div>
 
           <div className="p-3 bg-gray-50 rounded-lg border border-gray-200 text-gray-600 text-[11px]">
-            This reduces the driver's outstanding advance ledger balance and updates the trip advance settlement calculation.
+            This reduces the driver's continuous advance ledger balance{selectedAdvance?.tripId ? ' and updates the linked trip reconciliation' : ''}.
           </div>
 
           <div className="pt-2 flex justify-end gap-2">
@@ -489,7 +624,8 @@ export const AdvanceListView: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-3 py-1.5 font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-xs"
+              disabled={returnMaxBalance <= 0 || isSubmitting}
+              className="px-3 py-1.5 font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg shadow-xs"
             >
               Record Return
             </button>

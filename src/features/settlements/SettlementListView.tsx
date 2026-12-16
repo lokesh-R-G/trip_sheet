@@ -8,22 +8,35 @@ import { formatCurrency } from '../../utils/formatters';
 import { Scale, CheckCircle2, RotateCcw, DollarSign, ShieldCheck } from 'lucide-react';
 
 export const SettlementListView: React.FC = () => {
-  const { trips, recordSettlementReturn, authorizePayrollAdvanceRecovery } = useFleetStore();
+  const { trips, drivers, recordSettlementReturn } = useFleetStore();
 
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
   const [returnAmount, setReturnAmount] = useState<number>(0);
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Trips that have advance settlement transactions
-  const settlementTrips = trips.filter(t => t.settlement.totalAdvancesIssued > 0);
+  // Trips that have advance allocations, advances issued, or approved expenses
+  const settlementTrips = trips.filter(
+    t =>
+      (t.settlement.totalAdvancesAllocated || 0) > 0 ||
+      t.settlement.totalAdvancesIssued > 0 ||
+      t.settlement.totalApprovedExpenses > 0
+  );
 
   // Summary Metrics
-  const totalAdvancesIssued = settlementTrips.reduce((s, t) => s + t.settlement.totalAdvancesIssued, 0);
+  const totalAdvancesAllocated = settlementTrips.reduce(
+    (s, t) => s + (t.settlement.totalAdvancesAllocated || t.settlement.totalAdvancesIssued || 0),
+    0
+  );
   const totalApprovedExpenses = settlementTrips.reduce((s, t) => s + t.settlement.totalApprovedExpenses, 0);
   const totalReturned = settlementTrips.reduce((s, t) => s + t.settlement.amountReturnedByDriver, 0);
   const totalOutstanding = settlementTrips.reduce((s, t) => s + t.settlement.outstandingBalance, 0);
   const totalPayrollRecoveries = settlementTrips.reduce((s, t) => s + (t.settlement.authorizedPayrollRecoveryAmount || 0), 0);
+
+  const getDriverBalance = (driverId: string) => {
+    const drv = drivers.find(d => d.id === driverId);
+    return drv?.outstandingAdvance ?? 0;
+  };
 
   const handleOpenReturn = (trip: Trip) => {
     setSelectedTrip(trip);
@@ -31,19 +44,17 @@ export const SettlementListView: React.FC = () => {
     setIsReturnModalOpen(true);
   };
 
-  const handleConfirmReturn = (e: React.FormEvent) => {
+  const handleConfirmReturn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTrip || returnAmount <= 0) return;
-    recordSettlementReturn(selectedTrip.id, Number(returnAmount));
-    setIsReturnModalOpen(false);
-    setFeedback(`Recorded return of ₹${returnAmount} from ${selectedTrip.driverName}`);
-    setTimeout(() => setFeedback(null), 3000);
-  };
-
-  const handleAuthorizeRecovery = (trip: Trip) => {
-    authorizePayrollAdvanceRecovery(trip.id, trip.settlement.outstandingBalance);
-    setFeedback(`Authorized recovery of ₹${trip.settlement.outstandingBalance} through October driver payroll.`);
-    setTimeout(() => setFeedback(null), 3000);
+    try {
+      await recordSettlementReturn(selectedTrip.id, Number(returnAmount));
+      setIsReturnModalOpen(false);
+      setFeedback(`Recorded return of ₹${returnAmount} from ${selectedTrip.driverName}`);
+      setTimeout(() => setFeedback(null), 3000);
+    } catch (err: any) {
+      setFeedback(err?.message || 'Failed to record cash return.');
+    }
   };
 
   const columns: Column<Trip>[] = [
@@ -70,13 +81,13 @@ export const SettlementListView: React.FC = () => {
       )
     },
     {
-      key: 'totalAdvancesIssued',
-      header: 'Advances Issued',
+      key: 'totalAdvancesAllocated',
+      header: 'Advances Allocated',
       sortable: true,
       align: 'right',
       render: t => (
         <span className="font-mono font-bold text-gray-900">
-          {formatCurrency(t.settlement.totalAdvancesIssued)}
+          {formatCurrency(t.settlement.totalAdvancesAllocated || t.settlement.totalAdvancesIssued || 0)}
         </span>
       )
     },
@@ -114,18 +125,26 @@ export const SettlementListView: React.FC = () => {
     },
     {
       key: 'outstandingBalance',
-      header: 'Outstanding Balance',
+      header: 'Trip Net / Driver Balance',
       sortable: true,
       align: 'right',
-      render: t => (
-        <span
-          className={`font-mono font-bold text-sm ${
-            t.settlement.outstandingBalance > 0 ? 'text-rose-700' : 'text-gray-400'
-          }`}
-        >
-          {formatCurrency(t.settlement.outstandingBalance)}
-        </span>
-      )
+      render: t => {
+        const drvBal = getDriverBalance(t.driverId);
+        return (
+          <div className="text-right">
+            <span
+              className={`font-mono font-bold text-xs block ${
+                t.settlement.outstandingBalance > 0 ? 'text-rose-700' : 'text-gray-500'
+              }`}
+            >
+              Trip: {formatCurrency(t.settlement.outstandingBalance)}
+            </span>
+            <span className="font-mono text-[10px] text-gray-500 block">
+              Driver Ledger: {formatCurrency(Math.abs(drvBal))}{drvBal < 0 ? ' Cr' : ' Dr'}
+            </span>
+          </div>
+        );
+      }
     },
     {
       key: 'status',
@@ -147,12 +166,9 @@ export const SettlementListView: React.FC = () => {
               >
                 Record Return
               </button>
-              <button
-                onClick={() => handleAuthorizeRecovery(t)}
-                className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-[11px] font-semibold transition-colors shadow-xs"
-              >
-                Authorize Payroll
-              </button>
+              <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded text-[10px] font-medium">
+                Payroll: Phase 2
+              </span>
             </>
           ) : (
             <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
@@ -169,9 +185,9 @@ export const SettlementListView: React.FC = () => {
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
         <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Total Advances</span>
-          <div className="text-xl font-bold text-gray-900 mt-1">{formatCurrency(totalAdvancesIssued)}</div>
-          <span className="text-xs text-gray-400">{settlementTrips.length} active trips</span>
+          <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Advances Allocated</span>
+          <div className="text-xl font-bold text-gray-900 mt-1">{formatCurrency(totalAdvancesAllocated)}</div>
+          <span className="text-xs text-gray-400">{settlementTrips.length} reconciled trips</span>
         </div>
         <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
           <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Approved Expenses</span>

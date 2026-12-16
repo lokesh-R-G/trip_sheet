@@ -275,6 +275,7 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       settlement: {
         advanceIds: [],
         totalAdvancesIssued: Number(sett.totalAdvancesIssued || 0),
+        totalAdvancesAllocated: Number(sett.totalAdvancesAllocated || 0),
         totalApprovedExpenses: Number(sett.totalApprovedExpenses || 0),
         amountReturnedByDriver: Number(sett.amountReturnedByDriver || 0),
         totalReturnedAmount: Number(sett.totalReturnedAmount || 0),
@@ -794,53 +795,37 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const approveExpense = async (tripId: string, expenseId: string, approvedAmount?: number, notes?: string) => {
-    try {
-      await expenseApi.review(expenseId, {
-        action: 'approve',
-        approvedAmount,
-        comments: notes,
-      });
-      await refreshTrips();
-    } catch (err) {
-      console.error('Failed to approve expense:', err);
-    }
+    await expenseApi.review(expenseId, {
+      action: 'approve',
+      approvedAmount,
+      comments: notes,
+    });
+    await Promise.all([refreshTrips(), refreshAdvances(), refreshDrivers()]);
   };
 
   const rejectExpense = async (tripId: string, expenseId: string, notes?: string) => {
-    try {
-      await expenseApi.review(expenseId, {
-        action: 'reject',
-        comments: notes,
-        rejectionReason: notes || 'Rejected as per company policy',
-      });
-      await refreshTrips();
-    } catch (err) {
-      console.error('Failed to reject expense:', err);
-    }
+    await expenseApi.review(expenseId, {
+      action: 'reject',
+      comments: notes,
+      rejectionReason: notes || 'Rejected as per company policy',
+    });
+    await Promise.all([refreshTrips(), refreshAdvances(), refreshDrivers()]);
   };
 
   const recordSettlementReturn = async (tripId: string, returnAmount: number) => {
-    try {
-      await settlementApi.recordCashReturn(tripId, {
-        amount: returnAmount,
-        referenceNumber: `RET-${Date.now()}`,
-        transactionDate: new Date().toISOString().split('T')[0],
-        paymentMethod: 'Cash',
-      });
-      await refreshTrips();
-      await refreshAdvances();
-    } catch (err) {
-      console.error('Failed to record cash return:', err);
-    }
+    await settlementApi.recordCashReturn(tripId, {
+      amount: returnAmount,
+      referenceNumber: `RET-${Date.now()}`,
+      transactionDate: new Date().toISOString().split('T')[0],
+      paymentMethod: 'Cash',
+    });
+    await Promise.all([refreshTrips(), refreshAdvances(), refreshDrivers()]);
   };
 
-  const authorizePayrollAdvanceRecovery = async (tripId: string, recoveryAmount: number) => {
-    try {
-      await tripApi.update(tripId, { notes: `Payroll recovery authorized: ₹${recoveryAmount}` });
-      await refreshTrips();
-    } catch (err) {
-      console.error('Failed to authorize payroll recovery:', err);
-    }
+  const authorizePayrollAdvanceRecovery = async (_tripId: string, _recoveryAmount: number) => {
+    throw new Error(
+      'Payroll advance recovery authorization is deferred to Phase 2 pending payroll integration approval.'
+    );
   };
 
   // 7. FUEL DEDUCTIONS APPROVAL / ADJUSTMENT

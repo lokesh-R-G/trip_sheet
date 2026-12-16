@@ -1,8 +1,9 @@
-import { prisma, runInTransaction } from '../../shared/database/prisma.js';
+import { prisma, runInTransaction, PrismaTransactionClient } from '../../shared/database/prisma.js';
 import { DriverAdvanceTransaction, AdvanceSettlementAllocation } from '@prisma/client';
 import { advanceRepository, AdvanceRepository } from './advance.repository.js';
 import { CreateAdvanceTransactionInput } from './advance.dto.js';
 import { advanceAllocationEngine } from './allocation/advance-allocation.engine.js';
+import { driverLedgerService } from './ledger/driver-ledger.service.js';
 import { dec, DecimalValue } from '../../shared/decimal/index.js';
 import { NotFoundError, ConflictError, DomainValidationError } from '../../shared/errors/index.js';
 import { auditService } from '../audit/index.js';
@@ -14,6 +15,12 @@ export interface DriverAdvanceSummary {
   netOutstandingBalance: string;
   totalAllocatedToTrips: string;
   availableUnallocatedBalance: string;
+  totalAdvancesIssued?: string;
+  totalApprovedExpenses?: string;
+  totalCashReturns?: string;
+  totalPayrollRecoveries?: string;
+  pendingExpensesTotal?: string;
+  balanceDirection?: string;
 }
 
 export class AdvanceService {
@@ -21,10 +28,19 @@ export class AdvanceService {
 
   async createTransaction(
     input: CreateAdvanceTransactionInput,
-    actor: string = 'system'
+    actor: string = 'system',
+    externalTx?: PrismaTransactionClient
   ): Promise<DriverAdvanceTransaction> {
+    if (input.transactionType === 'expense_settlement_credit') {
+      throw new DomainValidationError(
+        'Direct creation of expense_settlement_credit is disabled; approved trip expenses are reflected automatically from trip_expenses.'
+      );
+    }
+
+    const client = externalTx || prisma;
+
     // 1. Verify driver exists
-    const driver = await prisma.driver.findUnique({
+    const driver = await client.driver.findUnique({
       where: { id: input.driverId },
     });
     if (!driver) {
@@ -33,7 +49,7 @@ export class AdvanceService {
 
     // 2. If tripId provided, verify trip exists
     if (input.tripId) {
-      const trip = await prisma.trip.findUnique({
+      const trip = await client.trip.findUnique({
         where: { id: input.tripId },
       });
       if (!trip) {
@@ -42,7 +58,9 @@ export class AdvanceService {
     }
 
     // 3. Ensure referenceNumber is unique
-    const existingRef = await this.repo.findByReferenceNumber(input.referenceNumber);
+    const existingRef = await client.driverAdvanceTransaction.findUnique({
+      where: { referenceNumber: input.referenceNumber },
+    });
     if (existingRef) {
       throw new ConflictError(`Advance transaction with reference "${input.referenceNumber}" already exists.`);
     }
@@ -53,7 +71,9 @@ export class AdvanceService {
       if (!input.reversalOfId) {
         throw new DomainValidationError('reversalOfId is required for reversal or correction transactions.');
       }
-      targetReversal = await this.repo.findById(input.reversalOfId);
+      targetReversal = await client.driverAdvanceTransaction.findUnique({
+        where: { id: input.reversalOfId },
+      });
       if (!targetReversal) {
         throw new NotFoundError('Target Advance Transaction for Reversal', input.reversalOfId);
       }
@@ -62,7 +82,7 @@ export class AdvanceService {
       }
     }
 
-    // 5. Determine debit vs credit
+    // 5. Determine debit vs credit (reversing a credit produces a debit; reversing a debit produces a credit)
     const amountDec = dec(input.amount);
     let debitAmount = dec(0);
     let creditAmount = dec(0);
@@ -73,15 +93,37 @@ export class AdvanceService {
       'driver_disbursement',
     ].includes(input.transactionType);
 
-    if (isDebitType) {
+    const isReversingCredit =
+      targetReversal !== null &&
+      (input.transactionType === 'reversal' || input.transactionType === 'correction') &&
+      dec(targetReversal.creditAmount).greaterThan(dec(0));
+
+    if (isDebitType || isReversingCredit) {
       debitAmount = amountDec;
     } else {
-      // cash_return, reversal, correction, expense_settlement_credit, payroll_recovery_credit, write_off
+      // cash_return, reversal (of debit), correction (of debit), payroll_recovery_credit, write_off
       creditAmount = amountDec;
     }
 
-    // 6. Execute atomic transaction
-    const created = await runInTransaction(async (tx) => {
+    // 6. Execute atomic transaction with driver-level row lock
+    const executeInTx = async (tx: PrismaTransactionClient) => {
+      await tx.$queryRaw`SELECT id FROM drivers WHERE id = ${input.driverId}::uuid FOR UPDATE`;
+
+      if (input.transactionType === 'cash_return') {
+        const ledgerSummary = await driverLedgerService.getDriverSummary(input.driverId, tx);
+        const outstanding = dec(ledgerSummary.netOutstandingBalance);
+        if (outstanding.lessThanOrEqualTo(dec(0))) {
+          throw new DomainValidationError(
+            `Cannot record cash return: driver has no positive outstanding advance balance (current balance: ₹${outstanding.toFixed(2)}).`
+          );
+        }
+        if (amountDec.greaterThan(outstanding)) {
+          throw new DomainValidationError(
+            `Cash return amount (₹${amountDec.toFixed(2)}) exceeds driver's outstanding advance balance (₹${outstanding.toFixed(2)}).`
+          );
+        }
+      }
+
       if (targetReversal && (input.transactionType === 'reversal' || input.transactionType === 'correction')) {
         await tx.driverAdvanceTransaction.update({
           where: { id: targetReversal.id },
@@ -89,7 +131,7 @@ export class AdvanceService {
         });
       }
 
-      return tx.driverAdvanceTransaction.create({
+      const created = await tx.driverAdvanceTransaction.create({
         data: {
           driverId: input.driverId,
           tripId: input.tripId || null,
@@ -115,81 +157,38 @@ export class AdvanceService {
           },
         },
       });
-    });
 
-    // 7. Audit log
-    await auditService.log({
-      entityType: 'DriverAdvanceTransaction',
-      entityId: created.id,
-      entityLabel: `Advance Transaction ${created.referenceNumber} (${created.transactionType}) for Driver ${driver.driverNumber}`,
-      action: created.transactionType.toUpperCase(),
-      newValue: {
-        driverId: created.driverId,
-        tripId: created.tripId,
-        referenceNumber: created.referenceNumber,
-        debitAmount: created.debitAmount.toString(),
-        creditAmount: created.creditAmount.toString(),
-        paymentMethod: created.paymentMethod,
-        transactionType: created.transactionType,
-      },
-      changedBy: actor,
-    });
+      await auditService.log(
+        {
+          entityType: 'DriverAdvanceTransaction',
+          entityId: created.id,
+          entityLabel: `Advance Transaction ${created.referenceNumber} (${created.transactionType}) for Driver ${driver.driverNumber}`,
+          action: created.transactionType.toUpperCase(),
+          newValue: {
+            driverId: created.driverId,
+            tripId: created.tripId,
+            referenceNumber: created.referenceNumber,
+            debitAmount: created.debitAmount.toString(),
+            creditAmount: created.creditAmount.toString(),
+            paymentMethod: created.paymentMethod,
+            transactionType: created.transactionType,
+          },
+          changedBy: actor,
+        },
+        tx
+      );
 
-    return created;
+      return created;
+    };
+
+    if (externalTx) {
+      return executeInTx(externalTx);
+    }
+    return runInTransaction(executeInTx);
   }
 
   async getDriverSummary(driverId: string): Promise<DriverAdvanceSummary> {
-    const driver = await prisma.driver.findUnique({
-      where: { id: driverId },
-    });
-    if (!driver) {
-      throw new NotFoundError('Driver', driverId);
-    }
-
-    const transactions = await prisma.driverAdvanceTransaction.findMany({
-      where: {
-        driverId,
-        status: { not: 'cancelled' },
-      },
-      include: {
-        settlementAllocations: {
-          where: { status: 'active' },
-        },
-      },
-      orderBy: [{ transactionDate: 'asc' }, { createdAt: 'asc' }],
-    });
-
-    let totalDebits = dec(0);
-    let totalCredits = dec(0);
-    let totalAllocated = dec(0);
-
-    for (const tx of transactions) {
-      totalDebits = totalDebits.plus(dec(tx.debitAmount));
-      totalCredits = totalCredits.plus(dec(tx.creditAmount));
-
-      if (tx.status === 'active' && tx.settlementAllocations) {
-        for (const alloc of tx.settlementAllocations) {
-          if (alloc.status === 'active') {
-            totalAllocated = totalAllocated.plus(dec(alloc.allocatedAmount));
-          }
-        }
-      }
-    }
-
-    const netOutstanding = totalDebits.minus(totalCredits);
-    // Unallocated available advance = total debits - total credits - total active allocated
-    const availableUnallocated = netOutstanding.minus(totalAllocated);
-
-    return {
-      driverId,
-      totalDebits: totalDebits.toString(),
-      totalCredits: totalCredits.toString(),
-      netOutstandingBalance: netOutstanding.toString(),
-      totalAllocatedToTrips: totalAllocated.toString(),
-      availableUnallocatedBalance: availableUnallocated.greaterThan(dec(0))
-        ? availableUnallocated.toString()
-        : '0',
-    };
+    return driverLedgerService.getDriverSummary(driverId);
   }
 
   /**
@@ -215,7 +214,23 @@ export class AdvanceService {
     }
 
     return runInTransaction(async (tx) => {
-      // 1. Fetch active driver transactions with lock/isolation
+      // 1. Lock driver row to prevent concurrent over-allocation
+      await tx.$queryRaw`SELECT id FROM drivers WHERE id = ${trip.driverId}::uuid FOR UPDATE`;
+
+      // Verify against centralized ledger available unallocated balance (respects expenses & cash returns)
+      const ledgerSummary = await driverLedgerService.getDriverSummary(trip.driverId, tx);
+      if (dec(ledgerSummary.availableUnallocatedBalance).lessThan(requestedDec)) {
+        throw new DomainValidationError(
+          `Insufficient unallocated driver balance. Requested: ₹${requestedDec.toFixed(2)}, Available: ₹${ledgerSummary.availableUnallocatedBalance}.`,
+          [
+            {
+              field: 'amount',
+              message: `Available unallocated balance is ₹${ledgerSummary.availableUnallocatedBalance}`,
+            },
+          ]
+        );
+      }
+
       const activeTransactions = await tx.driverAdvanceTransaction.findMany({
         where: {
           driverId: trip.driverId,

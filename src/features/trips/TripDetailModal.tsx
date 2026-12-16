@@ -55,7 +55,8 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
     completeTrip,
     refreshTrips,
     refreshAdvances,
-    refreshExpenses
+    refreshExpenses,
+    refreshDrivers
   } = useFleetStore();
 
   const [activeTab, setActiveTab] = useState<'odometer' | 'route' | 'fuel' | 'expenses' | 'settlement' | 'fuel-deduction' | 'tlcm'>('odometer');
@@ -96,8 +97,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   const handleApproveExpense = async (expId: string) => {
     try {
       await expenseApi.review(expId, { action: 'approve' });
-      await refreshExpenses();
-      await refreshTrips();
+      await Promise.all([refreshExpenses(), refreshTrips(), refreshAdvances(), refreshDrivers()]);
       if (trip?.id) {
         settlementApi.getCalculation(trip.id).then(setBackendCalculation).catch(() => {});
       }
@@ -110,8 +110,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   const handleRejectExpense = async (expId: string) => {
     try {
       await expenseApi.review(expId, { action: 'reject', rejectionReason: 'Receipt documentation incomplete / policy limit exceeded' });
-      await refreshExpenses();
-      await refreshTrips();
+      await Promise.all([refreshExpenses(), refreshTrips(), refreshAdvances(), refreshDrivers()]);
       setActionFeedback({ message: 'Expense rejected on backend.', type: 'error' });
     } catch (err: any) {
       setActionFeedback({ message: err?.message || 'Failed to reject expense on backend.', type: 'error' });
@@ -135,8 +134,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
       setIsAddingExpense(false);
       setNewDesc('');
       setNewReceipt('');
-      await refreshExpenses();
-      await refreshTrips();
+      await Promise.all([refreshExpenses(), refreshTrips(), refreshAdvances(), refreshDrivers()]);
       if (trip?.id) {
         settlementApi.getCalculation(trip.id).then(setBackendCalculation).catch(() => {});
       }
@@ -195,8 +193,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
         paymentMethod: 'cash',
         notes: 'Cash return recorded from driver',
       });
-      await refreshAdvances();
-      await refreshTrips();
+      await Promise.all([refreshAdvances(), refreshTrips(), refreshDrivers()]);
       settlementApi.getCalculation(trip.id).then(setBackendCalculation).catch(() => {});
       setIsReturning(false);
       setReturnInput(0);

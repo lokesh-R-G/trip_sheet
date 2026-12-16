@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { advanceService, AdvanceService } from './advance.service.js';
+import { driverLedgerService } from './ledger/driver-ledger.service.js';
 
 export class AdvanceController {
   constructor(private service: AdvanceService = advanceService) {}
@@ -54,6 +55,26 @@ export class AdvanceController {
   getDriverSummary = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const result = await this.service.getDriverSummary(req.params.driverId);
+      res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  getDriverLedger = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { startDate, endDate, tripId, transactionType, page, limit } = req.query as any;
+      const result = await driverLedgerService.getDriverLedger(req.params.driverId, {
+        startDate,
+        endDate,
+        tripId,
+        transactionType,
+        page: Number(page) || 1,
+        limit: Number(limit) || 50,
+      });
       res.status(200).json({
         success: true,
         data: result,

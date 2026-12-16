@@ -316,51 +316,59 @@ export class SettlementService {
     input: RecordTripCashReturnInput,
     actor: string
   ) {
-    const trip = await prisma.trip.findUnique({
-      where: { id: tripId },
-    });
-    if (!trip) {
-      throw new NotFoundError('Trip', tripId);
-    }
-
-    const returnTx = await advanceService.createTransaction(
-      {
-        driverId: trip.driverId,
-        tripId,
-        referenceNumber: input.referenceNumber,
-        transactionDate: input.transactionDate,
-        transactionType: 'cash_return',
-        amount: input.amount,
-        paymentMethod: input.paymentMethod,
-        notes: input.notes,
-        createdBy: actor,
-      },
-      actor
-    );
-
-    // Update settlement record returned amount
-    const settlement = await prisma.tripSettlementRecord.findUnique({
-      where: { tripId },
-    });
-    if (settlement) {
-      const currentReturned = dec(settlement.totalReturnedAmount);
-      const newReturned = currentReturned.plus(dec(input.amount));
-      const allocated = dec(settlement.totalAdvancesAllocated);
-      const approved = dec(settlement.totalApprovedExpenses);
-      const net = allocated.minus(approved).minus(newReturned);
-
-      await prisma.tripSettlementRecord.update({
-        where: { tripId },
-        data: {
-          totalReturnedAmount: newReturned.toPrismaDecimal(),
-          netBalance: net.toPrismaDecimal(),
-          driverRecoveryDue: net.greaterThan(dec(0)) ? net.toPrismaDecimal() : dec(0).toPrismaDecimal(),
-          reimbursementDue: net.lessThan(dec(0)) ? net.abs().toPrismaDecimal() : dec(0).toPrismaDecimal(),
-        },
+    return runInTransaction(async (tx) => {
+      const trip = await tx.trip.findUnique({
+        where: { id: tripId },
       });
-    }
+      if (!trip) {
+        throw new NotFoundError('Trip', tripId);
+      }
 
-    return returnTx;
+      const settlement = await tx.tripSettlementRecord.findUnique({
+        where: { tripId },
+      });
+      if (settlement && settlement.isFinalized) {
+        throw new DomainValidationError(
+          'Cannot record trip-linked cash return: trip settlement is finalized. Record a standalone driver-level cash return instead.'
+        );
+      }
+
+      const returnTx = await advanceService.createTransaction(
+        {
+          driverId: trip.driverId,
+          tripId,
+          referenceNumber: input.referenceNumber,
+          transactionDate: input.transactionDate,
+          transactionType: 'cash_return',
+          amount: input.amount,
+          paymentMethod: input.paymentMethod,
+          notes: input.notes,
+          createdBy: actor,
+        },
+        actor,
+        tx
+      );
+
+      if (settlement) {
+        const currentReturned = dec(settlement.totalReturnedAmount);
+        const newReturned = currentReturned.plus(dec(input.amount));
+        const allocated = dec(settlement.totalAdvancesAllocated);
+        const approved = dec(settlement.totalApprovedExpenses);
+        const net = allocated.minus(approved).minus(newReturned);
+
+        await tx.tripSettlementRecord.update({
+          where: { tripId },
+          data: {
+            totalReturnedAmount: newReturned.toPrismaDecimal(),
+            netBalance: net.toPrismaDecimal(),
+            driverRecoveryDue: net.greaterThan(dec(0)) ? net.toPrismaDecimal() : dec(0).toPrismaDecimal(),
+            reimbursementDue: net.lessThan(dec(0)) ? net.abs().toPrismaDecimal() : dec(0).toPrismaDecimal(),
+          },
+        });
+      }
+
+      return returnTx;
+    });
   }
 }
 

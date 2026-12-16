@@ -117,6 +117,7 @@ export interface DriverResponseDTO {
   status: string;
   currentVehicleId: string | null;
   currentVehicleReg?: string | null;
+  outstandingAdvance?: string;
   notes: string | null;
   createdAt: string;
   updatedAt: string;

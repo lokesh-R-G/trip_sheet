@@ -56,6 +56,62 @@ export interface DriverSalaryAssignment {
   createdAt: string;
 }
 
+export interface DriverLedgerEntry {
+  id: string;
+  sourceTable: 'driver_advance_transactions' | 'trip_expenses';
+  transactionDate: string;
+  createdAt: string;
+  referenceNumber: string;
+  transactionType: string;
+  particulars: string;
+  tripId: string | null;
+  tripNumber: string | null;
+  debit: string;
+  credit: string;
+  runningBalance: string;
+  status: string;
+  affectsConfirmedBalance: boolean;
+}
+
+export interface DriverLedgerSummary {
+  openingBalance: string;
+  totalDebits: string;
+  totalAdvancesIssued: string;
+  totalApprovedExpenses: string;
+  totalCashReturns: string;
+  totalPayrollRecoveries: string;
+  totalAdjustments: string;
+  totalCredits: string;
+  closingBalance: string;
+  netOutstandingBalance: string;
+  totalAllocatedToTrips: string;
+  availableUnallocatedBalance: string;
+  pendingExpensesTotal: string;
+  pendingExpensesCount: number;
+  balanceDirection: 'driver_owes' | 'company_owes' | 'settled';
+  discrepancies: string[];
+}
+
+export interface DriverLedgerResponse {
+  driverId: string;
+  driverNumber: string;
+  fullName: string;
+  currency: string;
+  period: {
+    startDate: string | null;
+    endDate: string | null;
+    isHistoricalCutoff: boolean;
+  };
+  summary: DriverLedgerSummary;
+  entries: DriverLedgerEntry[];
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
 export type AdvanceType = 'trip_advance' | 'operational_advance' | 'other_approved';
 export type AdvanceStatus = 'active' | 'partially_settled' | 'settled' | 'written_off';
 
@@ -250,6 +306,7 @@ export interface Trip {
   settlement: {
     advanceIds: string[];
     totalAdvancesIssued: number;
+    totalAdvancesAllocated?: number;
     totalApprovedExpenses: number;
     amountReturnedByDriver: number;
     otherValidCredits: number;

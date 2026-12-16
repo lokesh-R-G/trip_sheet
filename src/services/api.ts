@@ -272,6 +272,26 @@ export const advanceApi = {
   getDriverSummary: async (driverId: string) => {
     return request<any>(`/advances/driver/${driverId}/summary`);
   },
+  getDriverLedger: async (
+    driverId: string,
+    params?: {
+      startDate?: string;
+      endDate?: string;
+      tripId?: string;
+      transactionType?: string;
+      page?: number;
+      limit?: number;
+    }
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.startDate) q.append('startDate', params.startDate);
+    if (params?.endDate) q.append('endDate', params.endDate);
+    if (params?.tripId) q.append('tripId', params.tripId);
+    if (params?.transactionType) q.append('transactionType', params.transactionType);
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit || 50));
+    return request<any>(`/advances/driver/${driverId}/ledger?${q.toString()}`);
+  },
   create: async (data: any) => {
     return request<any>('/advances', {
       method: 'POST',

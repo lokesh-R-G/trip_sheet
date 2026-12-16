@@ -3,6 +3,7 @@ import { Modal } from '../../components/common/Modal';
 import { Badge } from '../../components/common/Badge';
 import { useFleetStore } from '../../services/store';
 import { Driver } from '../../types';
+import { DriverLedgerView } from '../advances/DriverLedgerView';
 import { formatCurrency, formatDate, formatDateTime, formatKm } from '../../utils/formatters';
 import {
   User,
@@ -36,7 +37,7 @@ export const DriverDetailModal: React.FC<DriverDetailModalProps> = ({
 }) => {
   const { salaryStructures, trips, advances, auditLogs, payrollRuns } = useFleetStore();
   const [activeTab, setActiveTab] = useState<
-    'profile' | 'salary' | 'trips' | 'advances' | 'expenses' | 'deductions' | 'payroll' | 'audit'
+    'profile' | 'salary' | 'trips' | 'ledger' | 'advances' | 'expenses' | 'deductions' | 'payroll' | 'audit'
   >('profile');
 
   if (!driver) return null;
@@ -100,10 +101,14 @@ export const DriverDetailModal: React.FC<DriverDetailModalProps> = ({
           </div>
           <div>
             <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">
-              Outstanding Advance
+              {driver.outstandingAdvance < 0 ? 'Company Owes Driver' : 'Outstanding Advance'}
             </span>
-            <div className="mt-1 font-bold text-rose-700 text-sm">
-              {formatCurrency(driver.outstandingAdvance)}
+            <div
+              className={`mt-1 font-bold text-sm ${
+                driver.outstandingAdvance < 0 ? 'text-emerald-800' : 'text-rose-700'
+              }`}
+            >
+              {formatCurrency(Math.abs(driver.outstandingAdvance))}
             </div>
           </div>
           <div>
@@ -122,6 +127,7 @@ export const DriverDetailModal: React.FC<DriverDetailModalProps> = ({
             { id: 'profile', label: 'Profile', icon: User },
             { id: 'salary', label: 'Salary Structure', icon: BadgeDollarSign },
             { id: 'trips', label: `Trips (${driverTrips.length})`, icon: Truck },
+            { id: 'ledger', label: 'Advance Ledger', icon: CreditCard },
             { id: 'advances', label: `Advances (${driverAdvances.length})`, icon: HandCoins },
             { id: 'expenses', label: `Expenses (${driverExpenses.length})`, icon: Receipt },
             { id: 'deductions', label: `Fuel Deductions (${driverDeductions.length})`, icon: Percent },
@@ -274,6 +280,11 @@ export const DriverDetailModal: React.FC<DriverDetailModalProps> = ({
               <p className="p-6 text-center text-gray-500">No trips recorded for this driver yet.</p>
             )}
           </div>
+        )}
+
+        {/* Tab 3.5: Continuous Advance Ledger */}
+        {activeTab === 'ledger' && (
+          <DriverLedgerView driverId={driver.id} driverName={driver.fullName} />
         )}
 
         {/* Tab 4: Advances */}

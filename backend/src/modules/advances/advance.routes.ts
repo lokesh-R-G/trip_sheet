@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { advanceController } from './advance.controller.js';
 import { validate } from '../../shared/validation/validate.middleware.js';
-import { CreateAdvanceTransactionSchema, QueryAdvanceSchema } from './advance.dto.js';
+import { CreateAdvanceTransactionSchema, QueryAdvanceSchema, DriverLedgerQuerySchema } from './advance.dto.js';
 import { z } from 'zod';
 import { zUuid } from '../../shared/validation/custom-types.js';
 
@@ -38,6 +38,12 @@ advanceRouter.get(
   '/driver/:driverId/summary',
   validate({ params: driverIdParamSchema }),
   advanceController.getDriverSummary
+);
+
+advanceRouter.get(
+  '/driver/:driverId/ledger',
+  validate({ params: driverIdParamSchema, query: DriverLedgerQuerySchema }),
+  advanceController.getDriverLedger
 );
 
 advanceRouter.post(

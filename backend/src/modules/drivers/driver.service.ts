@@ -14,6 +14,7 @@ import {
   DomainValidationError,
 } from '../../shared/errors/index.js';
 import { Driver } from '@prisma/client';
+import { driverLedgerService } from '../advances/ledger/driver-ledger.service.js';
 
 export class DriverService {
   constructor(
@@ -89,16 +90,24 @@ export class DriverService {
     if (!driver) {
       throw new NotFoundError('Driver', id);
     }
-    return this.mapToResponse(driver, driver.currentVehicle?.registrationNumber);
+    const ledgerSummary = await driverLedgerService.getDriverSummary(id);
+    return this.mapToResponse(driver, driver.currentVehicle?.registrationNumber, ledgerSummary.netOutstandingBalance);
   }
 
   public async listDrivers(filters: DriverFilters): Promise<{ drivers: DriverResponseDTO[]; total: number; page: number; limit: number }> {
     const page = Math.max(1, filters.page || 1);
     const limit = Math.min(100, Math.max(1, filters.limit || 25));
     const { drivers, total } = await this.repo.findMany({ ...filters, page, limit });
+    const balancesMap = await driverLedgerService.getDriverBalancesMap(drivers.map((d) => d.id));
 
     return {
-      drivers: drivers.map((d) => this.mapToResponse(d, d.currentVehicle?.registrationNumber)),
+      drivers: drivers.map((d) =>
+        this.mapToResponse(
+          d,
+          d.currentVehicle?.registrationNumber,
+          balancesMap.get(d.id)?.netOutstandingBalance ?? '0.00'
+        )
+      ),
       total,
       page,
       limit,
@@ -195,7 +204,11 @@ export class DriverService {
     return this.mapToResponse(updated);
   }
 
-  private mapToResponse(driver: Driver, currentVehicleReg?: string | null): DriverResponseDTO {
+  private mapToResponse(
+    driver: Driver,
+    currentVehicleReg?: string | null,
+    outstandingAdvance: string = '0.00'
+  ): DriverResponseDTO {
     return {
       id: driver.id,
       driverNumber: driver.driverNumber,
@@ -209,6 +222,7 @@ export class DriverService {
       status: driver.status,
       currentVehicleId: driver.currentVehicleId,
       currentVehicleReg: currentVehicleReg ?? null,
+      outstandingAdvance,
       notes: driver.notes,
       createdAt: driver.createdAt.toISOString(),
       updatedAt: driver.updatedAt.toISOString(),

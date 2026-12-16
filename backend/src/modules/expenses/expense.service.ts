@@ -158,12 +158,19 @@ export class ExpenseService {
     }
 
     return runInTransaction(async (tx) => {
+      const tripForLock = await tx.trip.findUnique({
+        where: { id: expense.tripId },
+        select: { driverId: true },
+      });
+      if (tripForLock) {
+        await tx.$queryRaw`SELECT id FROM drivers WHERE id = ${tripForLock.driverId}::uuid FOR UPDATE`;
+      }
+
       const updated = await tx.tripExpense.update({
         where: { id },
         data: {
           approvalStatus: newStatus,
           approvedAmount: approvedAmount ? approvedAmount.toPrismaDecimal() : null,
-          amount: input.action === 'adjust' && approvedAmount ? approvedAmount.toPrismaDecimal() : undefined,
           reviewer: actor,
           reviewedAt: new Date(),
           reviewNotes: input.comments || input.notes || null,
