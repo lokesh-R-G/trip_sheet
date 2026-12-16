@@ -46,7 +46,6 @@ export const FuelTopUpListView: React.FC = () => {
       odometerReading: odometerReading ? Number(odometerReading) : undefined,
       paymentMethod,
       receiptReference,
-      recordedBy: 'Logistics Supervisor (Bunkering)',
       notes: notes.trim() || undefined
     });
 

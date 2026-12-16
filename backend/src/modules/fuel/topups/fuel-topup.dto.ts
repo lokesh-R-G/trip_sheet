@@ -36,7 +36,7 @@ export const CreateFuelTopUpSchema = z.object({
   odometerReading: z.number().int().nonnegative().optional(),
   paymentMethod: z.string().min(2).max(50),
   receiptReference: z.string().min(1).max(100),
-  recordedBy: z.string().min(1).max(100),
+  recordedBy: z.string().min(1).max(100).nullish(),
   notes: z.string().optional(),
 }).refine((data) => {
   if (data.pumpMeterStart !== undefined && data.pumpMeterEnd !== undefined) {

@@ -112,7 +112,7 @@ export interface FuelTopUp {
   odometerReading?: number;
   paymentMethod: 'Company Fleet Card' | 'Driver Advance' | 'Corporate Account' | 'Cash';
   receiptReference: string;
-  recordedBy: string;
+  recordedBy?: string;
   notes?: string;
 }
 

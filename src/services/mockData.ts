@@ -530,7 +530,6 @@ export const initialFuelTopUps: FuelTopUp[] = [
     odometerReading: 125000,
     paymentMethod: 'Company Fleet Card',
     receiptReference: 'IOCL-INV-992182',
-    recordedBy: 'Terminal Manager - Nelamangala',
     notes: 'Pre-departure full tank top-up before Trip TRIP-2026-0101.'
   },
   {
@@ -545,7 +544,6 @@ export const initialFuelTopUps: FuelTopUp[] = [
     odometerReading: 218550,
     paymentMethod: 'Corporate Account',
     receiptReference: 'BPCL-REC-48192',
-    recordedBy: 'Logistics Supervisor',
     notes: 'En route multi-axle bunkering.'
   },
   {
@@ -560,7 +558,6 @@ export const initialFuelTopUps: FuelTopUp[] = [
     odometerReading: 84100,
     paymentMethod: 'Driver Advance',
     receiptReference: 'HP-BLR-11029',
-    recordedBy: 'Fleet Accountant',
     notes: 'Reimbursed through trip advance.'
   },
   {
@@ -575,7 +572,6 @@ export const initialFuelTopUps: FuelTopUp[] = [
     odometerReading: 67650,
     paymentMethod: 'Company Fleet Card',
     receiptReference: 'SHELL-B2B-0918',
-    recordedBy: 'Depot Yard In-Charge',
     notes: 'Scheduled fleet fueling.'
   }
 ];

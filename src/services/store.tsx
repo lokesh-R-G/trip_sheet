@@ -349,7 +349,7 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     odometerReading: f.odometerReading ? Number(f.odometerReading) : undefined,
     paymentMethod: (f.paymentMethod || 'Cash') as any,
     receiptReference: f.receiptReference || 'REF',
-    recordedBy: f.recordedBy || 'Supervisor',
+    recordedBy: f.recordedBy || undefined,
     notes: f.notes || undefined,
   });
 

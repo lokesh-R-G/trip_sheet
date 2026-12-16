@@ -205,7 +205,7 @@ model FuelTopUp {
   odometerObservationStatus String              @default("observation") @map("odometer_observation_status") @db.VarChar(30) // observation, validated, rejected
   paymentMethod             String              @map("payment_method") @db.VarChar(50)
   receiptReference          String              @map("receipt_reference") @db.VarChar(100)
-  recordedBy                String              @map("recorded_by") @db.VarChar(100)
+  recordedBy                String?             @map("recorded_by") @db.VarChar(100)
   notes                     String?             @db.Text
   createdAt                 DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
 

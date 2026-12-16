@@ -41,7 +41,7 @@ export class FuelTopUpService {
           odometerObservationStatus: 'observation',
           paymentMethod: input.paymentMethod,
           receiptReference: input.receiptReference,
-          recordedBy: input.recordedBy,
+          recordedBy: input.recordedBy ?? null,
           notes: input.notes ?? null,
         },
       });
