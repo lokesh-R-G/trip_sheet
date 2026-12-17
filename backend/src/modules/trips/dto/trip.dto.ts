@@ -137,6 +137,10 @@ export interface TripResponseDTO {
   version: number;
   odometer?: TripOdometerResponseDTO | null;
   routeSegments?: RouteSegmentResponseDTO[];
+  fuel?: any | null;
+  expenses?: any[];
+  settlement?: any | null;
+  fuelDeduction?: any | null;
   warnings?: string[];
   createdAt: string;
   updatedAt: string;

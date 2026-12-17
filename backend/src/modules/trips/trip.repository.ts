@@ -1,5 +1,5 @@
 import { prisma, PrismaTransactionClient, handlePrismaError } from '../../shared/database/prisma.js';
-import { Trip, TripOdometerRecord, Prisma } from '@prisma/client';
+import { Trip, TripOdometerRecord, TripFuelRecord, TripFuelAddition, TripExpense, TripSettlementRecord, TripFuelDeduction, Prisma } from '@prisma/client';
 import { ConcurrencyConflictError } from '../../shared/errors/index.js';
 
 export interface TripQueryFilters {
@@ -16,6 +16,10 @@ export type TripWithRelations = Trip & {
   vehicle: { registrationNumber: string; latestOdometer: number };
   odometerRecord: TripOdometerRecord | null;
   routeSegments: any[];
+  fuelRecord?: (TripFuelRecord & { additions: TripFuelAddition[] }) | null;
+  expenses?: TripExpense[];
+  settlementRecord?: TripSettlementRecord | null;
+  fuelDeduction?: TripFuelDeduction | null;
 };
 
 export class TripRepository {
@@ -55,6 +59,14 @@ export class TripRepository {
           vehicle: { select: { registrationNumber: true, latestOdometer: true } },
           odometerRecord: true,
           routeSegments: { orderBy: { sequence: 'asc' } },
+          fuelRecord: {
+            include: {
+              additions: { orderBy: { additionDateTime: 'asc' } },
+            },
+          },
+          expenses: { orderBy: { createdAt: 'asc' } },
+          settlementRecord: true,
+          fuelDeduction: true,
         },
       });
     } catch (err) {
@@ -93,6 +105,14 @@ export class TripRepository {
             vehicle: { select: { registrationNumber: true, latestOdometer: true } },
             odometerRecord: true,
             routeSegments: { orderBy: { sequence: 'asc' } },
+            fuelRecord: {
+              include: {
+                additions: { orderBy: { additionDateTime: 'asc' } },
+              },
+            },
+            expenses: { orderBy: { createdAt: 'asc' } },
+            settlementRecord: true,
+            fuelDeduction: true,
           },
         }),
         prisma.trip.count({ where }),

@@ -254,6 +254,37 @@ export const tripApi = {
       method: 'DELETE',
     });
   },
+  saveFuelRecord: async (
+    tripId: string,
+    data: {
+      openingFuelQuantity?: number | null;
+      closingFuelQuantity?: number | null;
+      manuallyReportedLitres?: number | null;
+      measurementMethod?: 'calculated_balance' | 'manual_slip' | 'fuel_sensor';
+    }
+  ) => {
+    return request<any>(`/trips/${tripId}/fuel`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  addFuelAddition: async (
+    tripId: string,
+    data: {
+      fuelTopUpId?: string | null;
+      litres: number;
+      source?: string;
+      receiptReference?: string | null;
+      additionDateTime: string;
+      verified?: boolean;
+      notes?: string | null;
+    }
+  ) => {
+    return request<any>(`/trips/${tripId}/fuel/additions`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
 };
 
 // ==========================================

@@ -267,37 +267,68 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
   const [newExpCategory, setNewExpCategory] = useState<ExpenseCategory>('Tolls');
   const [newExpDesc, setNewExpDesc] = useState('');
   const [newExpAmount, setNewExpAmount] = useState<number | ''>('');
+  const [unfinishedExpenseWarning, setUnfinishedExpenseWarning] = useState<string | null>(null);
 
-  const handleAddExpense = () => {
-    if (!newExpAmount || Number(newExpAmount) <= 0) return;
+  const hasUnfinishedExpense = Boolean(
+    (newExpAmount !== '' && Number(newExpAmount) > 0) || newExpDesc.trim().length > 0
+  );
+
+  const handleAddExpense = (): boolean => {
+    const trimmedDesc = newExpDesc.trim();
+    if (!newExpAmount || Number(newExpAmount) <= 0) {
+      setUnfinishedExpenseWarning('Please enter a positive expense amount before adding.');
+      return false;
+    }
+    if (trimmedDesc.length > 0 && trimmedDesc.length < 2) {
+      setUnfinishedExpenseWarning('Expense description must be at least 2 characters.');
+      return false;
+    }
     const newExp: TripExpense = {
       id: `exp-${Date.now()}`,
       tripId: '',
       tripNumber: 'DRAFT',
       category: newExpCategory,
-      description: newExpDesc || `${newExpCategory} expense`,
+      description: trimmedDesc || `${newExpCategory} expense`,
       amount: Number(newExpAmount),
       expenseDate: new Date().toISOString().split('T')[0],
       paymentMethod: 'Cash',
       receiptReference: '',
       submittedBy: drivers.find(d => d.id === driverId)?.fullName || 'Driver',
-      approvalStatus: 'approved',
-      approvedAmount: Number(newExpAmount),
-      reviewer: 'Operations Officer'
+      approvalStatus: 'pending',
     };
-    setExpenses([...expenses, newExp]);
+    setExpenses(prev => [...prev, newExp]);
     setNewExpDesc('');
     setNewExpAmount('');
+    setUnfinishedExpenseWarning(null);
+    return true;
+  };
+
+  const handleDiscardUnfinishedExpense = () => {
+    setNewExpDesc('');
+    setNewExpAmount('');
+    setUnfinishedExpenseWarning(null);
   };
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdTripRecord, setCreatedTripRecord] = useState<any | null>(null);
+  const [persistedFuelRecord, setPersistedFuelRecord] = useState(false);
+  const [persistedFuelAddition, setPersistedFuelAddition] = useState(false);
+  const [persistedExpenseIds, setPersistedExpenseIds] = useState<Record<string, string>>({});
 
   const handleFinish = async (asDraft: boolean = false) => {
     if (isSubmitting) return;
     try {
       setIsSubmitting(true);
       setErrorMessage(null);
+
+      // Guard against uncommitted quick-add expense input (PERSIST-04)
+      if (hasUnfinishedExpense) {
+        setCurrentStep(4);
+        setUnfinishedExpenseWarning(
+          'You have an unfinished expense entry in the quick-add fields. Click "Add" to include it or "Discard Entry" before submitting.'
+        );
+        throw new Error('Unfinished expense entry must be added or discarded before submitting.');
+      }
 
       // Validate required fields
       if (!driverId) {
@@ -352,43 +383,77 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
         })),
       };
 
-      // 2. Call backend API (or reuse created trip if retrying failed completion step)
+      // 2. Create trip or reconcile existing trip on retry
       let currentTrip = createdTripRecord;
       if (!currentTrip) {
         currentTrip = await tripApi.create(payload);
         setCreatedTripRecord(currentTrip);
-      }
-
-      // 3. If user selected Complete & Submit (not draft), transition appropriately:
-      // Note: Backend lifecycle is draft -> in_progress -> completed.
-      // If created with isDraft=false, currentStatus is already 'in_progress'.
-      // If created with isDraft=true, transition first to in_progress then to completed.
-      let finalTripRes = currentTrip;
-      if (!asDraft) {
-        if (finalTripRes.status === 'draft') {
-          finalTripRes = await tripApi.transition(
-            finalTripRes.id,
-            'in_progress',
-            finalTripRes.version,
-            'Trip dispatched via operational wizard'
-          );
-        }
-        if (finalTripRes.status === 'in_progress') {
-          finalTripRes = await tripApi.transition(
-            finalTripRes.id,
-            'completed',
-            finalTripRes.version,
-            'Trip completed via operational wizard'
-          );
+      } else {
+        try {
+          currentTrip = await tripApi.getById(currentTrip.id);
+          setCreatedTripRecord(currentTrip);
+        } catch {
+          // Proceed with cached createdTripRecord if getById transiently fails
         }
       }
 
-      // 4. Record any initial expenses submitted in the wizard
+      // 3. If completing (not draft) and trip is currently draft, transition to in_progress first
+      // so child fuel and expense records are persisted BEFORE transitioning to completed (PERSIST-05)
+      if (!asDraft && currentTrip.status === 'draft') {
+        currentTrip = await tripApi.transition(
+          currentTrip.id,
+          'in_progress',
+          currentTrip.version,
+          'Trip dispatched via operational wizard'
+        );
+        setCreatedTripRecord(currentTrip);
+      }
+
+      // 4. Persist Trip Fuel Record & Fuel Additions (PERSIST-01)
+      const hasFuelQuantities =
+        openingFuel !== undefined ||
+        closingFuel !== undefined ||
+        manualFuelLitres !== undefined;
+
+      if (hasFuelQuantities && !persistedFuelRecord) {
+        const method =
+          openingFuel !== undefined && closingFuel !== undefined
+            ? 'calculated_balance'
+            : manualFuelLitres !== undefined
+            ? 'manual_slip'
+            : undefined;
+        await tripApi.saveFuelRecord(currentTrip.id, {
+          openingFuelQuantity: openingFuel ?? null,
+          closingFuelQuantity: closingFuel ?? null,
+          manuallyReportedLitres: manualFuelLitres ?? null,
+          ...(method ? { measurementMethod: method } : {}),
+        });
+        setPersistedFuelRecord(true);
+      }
+
+      if (fuelAdded !== undefined && fuelAdded > 0 && !persistedFuelAddition) {
+        const existingAdditionsCount = currentTrip.fuel?.additions?.length || 0;
+        if (existingAdditionsCount === 0) {
+          await tripApi.addFuelAddition(currentTrip.id, {
+            litres: Number(fuelAdded),
+            source: 'fuel_station',
+            additionDateTime: new Date(startDate).toISOString(),
+            verified: true,
+          });
+        }
+        setPersistedFuelAddition(true);
+      }
+
+      // 5. Persist all entered Trip Expenses (PERSIST-03: never swallow errors)
+      const nextPersistedMap: Record<string, string> = { ...persistedExpenseIds };
       if (expenses.length > 0) {
         for (const exp of expenses) {
+          if (nextPersistedMap[exp.id]) {
+            continue;
+          }
           try {
-            await expenseApi.submit({
-              tripId: finalTripRes.id,
+            const savedExp = await expenseApi.submit({
+              tripId: currentTrip.id,
               driverId,
               category: exp.category.toLowerCase(),
               description: exp.description,
@@ -397,114 +462,148 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
               paymentMethod: exp.paymentMethod.toLowerCase(),
               receiptReference: exp.receiptReference || null,
             });
+            nextPersistedMap[exp.id] = savedExp.id;
+            setPersistedExpenseIds({ ...nextPersistedMap });
           } catch (expErr: any) {
-            console.warn('Expense creation note:', expErr);
+            throw new Error(
+              `Failed to save expense "${exp.description}" (₹${exp.amount}): ${expErr?.message || 'Backend rejected expense.'}`
+            );
           }
         }
       }
 
-      // 5. Invalidate store and refresh
-      await refreshTrips();
-      await refreshAdvances();
-      await refreshExpenses();
+      // 6. Transition trip to completed ONLY after fuel and expenses succeed (PERSIST-05)
+      if (!asDraft && currentTrip.status === 'in_progress') {
+        currentTrip = await tripApi.transition(
+          currentTrip.id,
+          'completed',
+          currentTrip.version,
+          'Trip completed via operational wizard'
+        );
+        setCreatedTripRecord(currentTrip);
+      }
 
-      // Find the updated trip from local or backend
-      const mappedTrip: Trip = {
-        id: finalTripRes.id,
-        tripNumber: finalTripRes.tripNumber,
-        driverId: finalTripRes.driverId,
-        driverName: finalTripRes.driverName || drivers.find(d => d.id === driverId)?.fullName || 'Driver',
-        driverNumber: finalTripRes.driverNumber || drivers.find(d => d.id === driverId)?.driverNumber || 'DRV',
-        vehicleId: finalTripRes.vehicleId,
-        vehicleReg: finalTripRes.vehicleReg || vehicles.find(v => v.id === vehicleId)?.registrationNumber || 'VEH',
-        startDate: finalTripRes.startDate,
-        endDate: finalTripRes.endDate || undefined,
-        purpose: finalTripRes.purpose,
-        notes: finalTripRes.notes || '',
-        status: finalTripRes.status,
-        version: finalTripRes.version,
-        odometer: {
-          startingReading: finalTripRes.odometer?.startingReading ?? undefined,
-          startingTimestamp: finalTripRes.odometer?.startingTimestamp ?? undefined,
-          startingSource: (finalTripRes.odometer?.startingSource as any) || 'measured',
-          endingReading: finalTripRes.odometer?.endingReading ?? undefined,
-          endingTimestamp: finalTripRes.odometer?.endingTimestamp ?? undefined,
-          endingSource: (finalTripRes.odometer?.endingSource as any) || 'measured',
-          odometerCase: (finalTripRes.odometer?.odometerCase as any) || 'case_1_both_available',
-          discrepancyFlag: Boolean(finalTripRes.odometer?.discrepancyFlag),
-          discrepancyReason: finalTripRes.odometer?.discrepancyReason ?? undefined,
-          validationStatus: (finalTripRes.odometer?.validationStatus as any) || 'verified',
-        },
-        distance: {
-          measuredDistance: finalTripRes.odometer?.measuredDistance ?? undefined,
-          reportedDistance: finalTripRes.odometer?.reportedDistance ?? undefined,
-          derivedDistance: finalTripRes.odometer?.derivedDistance ?? undefined,
-          acceptedDistance: finalTripRes.odometer?.acceptedDistance ?? 0,
-          tyreAttributionEligible: Boolean(finalTripRes.odometer?.tyreAttributionEligible),
-          tyreAttributionStatus: (finalTripRes.odometer?.tyreAttributionStatus as any) || 'eligible',
-          tyreAttributionHoldReason: finalTripRes.odometer?.tyreAttributionHoldReason ?? undefined,
-        },
-        routeSegments: (finalTripRes.routeSegments || []).map((s: any) => ({
-          id: s.id,
-          sequence: s.sequence,
-          fromLocation: s.fromLocation,
-          toLocation: s.toLocation,
-          departureTime: s.departureTime ?? undefined,
-          arrivalTime: s.arrivalTime ?? undefined,
-          distanceKm: Number(s.distanceKm || 0),
-          tonnage: s.tonnage !== null && s.tonnage !== undefined ? Number(s.tonnage) : undefined,
-          cargoDescription: s.cargoDescription ?? undefined,
-          notes: s.notes ?? undefined,
-        })),
-        startingLocation: finalTripRes.startingLocation,
-        finalDestination: finalTripRes.finalDestination,
-        fuel: {
-          openingFuelQuantity: openingFuel ?? 0,
-          fuelAddedDuringTrip: fuelAdded ?? 0,
-          closingFuelQuantity: closingFuel ?? 0,
-          calculatedConsumption: fuelEval.calculatedConsumption,
-          manuallyReportedLitres: manualFuelLitres,
-          acceptedFuelLitres: fuelEval.acceptedFuelLitres,
-          measurementMethod: 'calculated_balance',
-          calculationStatus: fuelEval.calculationStatus,
-          tripMileageKmPerLitre: fuelEval.tripMileageKmPerLitre,
-          mileageStatus: fuelEval.mileageStatus,
-        },
-        expenses: expenses,
-        settlement: {
-          advanceIds: selectedAdvanceId ? [selectedAdvanceId] : [],
-          totalAdvancesIssued: totalAdvances,
-          totalApprovedExpenses: approvedExpTotal,
-          amountReturnedByDriver: amountReturned,
-          otherValidCredits: 0,
-          outstandingBalance: outstandingSettlement,
-          status: 'pending',
-          authorizedPayrollRecoveryAmount: 0,
-        },
-        fuelDeduction: {
-          benchmarkId: matchedBenchmark?.id,
-          benchmarkName: matchedBenchmark?.name,
-          benchmarkMileage: matchedBenchmark?.expectedMileageKmPerLitre || 0,
-          tolerancePercent: matchedBenchmark?.permittedTolerancePercent || 0,
-          expectedFuelLitres: fuelDeductionCalc.expectedFuelLitres,
-          allowedFuelLitres: fuelDeductionCalc.allowedFuelLitres,
-          excessFuelLitres: fuelDeductionCalc.excessFuelLitres,
-          applicableFuelPrice: settings.defaultFuelPricePerLitre,
-          potentialDeductionAmount: fuelDeductionCalc.potentialDeductionAmount,
-          approvedDeductionAmount: 0,
-          calculationStatus: hasBenchmark ? 'calculated' : 'unconfigured',
-          reviewStatus: 'pending_review',
-        },
-        tlcmIntegration: {
-          syncStatus: 'pending',
-          odometerSubmitted: Boolean(finalTripRes.odometer?.endingReading),
-          tyreDistanceAttributed: Boolean(finalTripRes.odometer?.tyreAttributionEligible),
-        },
-        createdAt: finalTripRes.createdAt,
-        updatedAt: finalTripRes.updatedAt,
-      };
+      // 7. Retrieve authoritative saved trip from backend (never fabricate mappedTrip)
+      const authoritativeTrip = await tripApi.getById(currentTrip.id);
 
-      if (onTripCreated) onTripCreated(mappedTrip);
+      // 8. Refresh store
+      await Promise.all([refreshTrips(), refreshAdvances(), refreshExpenses()]);
+
+      if (onTripCreated) {
+        const mappedAuthoritative: Trip = {
+          id: authoritativeTrip.id,
+          tripNumber: authoritativeTrip.tripNumber,
+          driverId: authoritativeTrip.driverId,
+          driverName: authoritativeTrip.driverName || drivers.find(d => d.id === driverId)?.fullName || 'Driver',
+          driverNumber: authoritativeTrip.driverNumber || drivers.find(d => d.id === driverId)?.driverNumber || 'DRV',
+          vehicleId: authoritativeTrip.vehicleId,
+          vehicleReg: authoritativeTrip.vehicleReg || vehicles.find(v => v.id === vehicleId)?.registrationNumber || 'VEH',
+          startDate: authoritativeTrip.startDate ? authoritativeTrip.startDate.split('T')[0] : startDate,
+          endDate: authoritativeTrip.endDate ? authoritativeTrip.endDate.split('T')[0] : undefined,
+          purpose: authoritativeTrip.purpose,
+          notes: authoritativeTrip.notes || '',
+          status: authoritativeTrip.status,
+          version: authoritativeTrip.version,
+          odometer: {
+            startingReading: authoritativeTrip.odometer?.startingReading ?? undefined,
+            startingTimestamp: authoritativeTrip.odometer?.startingTimestamp ?? undefined,
+            startingSource: (authoritativeTrip.odometer?.startingSource as any) || 'measured',
+            endingReading: authoritativeTrip.odometer?.endingReading ?? undefined,
+            endingTimestamp: authoritativeTrip.odometer?.endingTimestamp ?? undefined,
+            endingSource: (authoritativeTrip.odometer?.endingSource as any) || 'measured',
+            odometerCase: (authoritativeTrip.odometer?.odometerCase as any) || 'case_1_both_available',
+            discrepancyFlag: Boolean(authoritativeTrip.odometer?.discrepancyFlag),
+            discrepancyReason: authoritativeTrip.odometer?.discrepancyReason ?? undefined,
+            validationStatus: (authoritativeTrip.odometer?.validationStatus as any) || 'verified',
+          },
+          distance: {
+            measuredDistance: authoritativeTrip.odometer?.measuredDistance ?? undefined,
+            reportedDistance: authoritativeTrip.odometer?.reportedDistance ?? undefined,
+            derivedDistance: authoritativeTrip.odometer?.derivedDistance ?? undefined,
+            acceptedDistance: authoritativeTrip.odometer?.acceptedDistance ?? 0,
+            tyreAttributionEligible: Boolean(authoritativeTrip.odometer?.tyreAttributionEligible),
+            tyreAttributionStatus: (authoritativeTrip.odometer?.tyreAttributionStatus as any) || 'eligible',
+            tyreAttributionHoldReason: authoritativeTrip.odometer?.tyreAttributionHoldReason ?? undefined,
+          },
+          routeSegments: (authoritativeTrip.routeSegments || []).map((s: any) => ({
+            id: s.id,
+            sequence: s.sequence,
+            fromLocation: s.fromLocation,
+            toLocation: s.toLocation,
+            departureTime: s.departureTime ?? undefined,
+            arrivalTime: s.arrivalTime ?? undefined,
+            distanceKm: Number(s.distanceKm || 0),
+            tonnage: s.tonnage !== null && s.tonnage !== undefined ? Number(s.tonnage) : undefined,
+            cargoDescription: s.cargoDescription ?? undefined,
+            notes: s.notes ?? undefined,
+          })),
+          startingLocation: authoritativeTrip.startingLocation,
+          finalDestination: authoritativeTrip.finalDestination,
+          fuel: {
+            openingFuelQuantity: authoritativeTrip.fuel?.openingFuelQuantity !== null && authoritativeTrip.fuel?.openingFuelQuantity !== undefined ? Number(authoritativeTrip.fuel.openingFuelQuantity) : 0,
+            fuelAddedDuringTrip: Number(authoritativeTrip.fuel?.fuelAddedDuringTrip || 0),
+            closingFuelQuantity: authoritativeTrip.fuel?.closingFuelQuantity !== null && authoritativeTrip.fuel?.closingFuelQuantity !== undefined ? Number(authoritativeTrip.fuel.closingFuelQuantity) : 0,
+            calculatedConsumption: authoritativeTrip.fuel?.calculatedConsumption !== null && authoritativeTrip.fuel?.calculatedConsumption !== undefined ? Number(authoritativeTrip.fuel.calculatedConsumption) : undefined,
+            manuallyReportedLitres: authoritativeTrip.fuel?.manuallyReportedLitres !== null && authoritativeTrip.fuel?.manuallyReportedLitres !== undefined ? Number(authoritativeTrip.fuel.manuallyReportedLitres) : undefined,
+            acceptedFuelLitres: Number(authoritativeTrip.fuel?.acceptedFuelLitres || 0),
+            measurementMethod: authoritativeTrip.fuel?.measurementMethod || 'calculated_balance',
+            calculationStatus: authoritativeTrip.fuel?.calculationStatus || 'verified',
+            tripMileageKmPerLitre: authoritativeTrip.fuel?.tripMileageKmPerLitre !== null && authoritativeTrip.fuel?.tripMileageKmPerLitre !== undefined ? Number(authoritativeTrip.fuel.tripMileageKmPerLitre) : undefined,
+            mileageStatus: authoritativeTrip.fuel?.mileageStatus || 'unavailable',
+          },
+          expenses: (authoritativeTrip.expenses || []).map((e: any) => ({
+            id: e.id,
+            tripId: e.tripId,
+            tripNumber: authoritativeTrip.tripNumber,
+            category: e.category,
+            description: e.description,
+            amount: Number(e.amount || 0),
+            expenseDate: e.expenseDate,
+            paymentMethod: e.paymentMethod,
+            receiptReference: e.receiptReference ?? undefined,
+            submittedBy: e.submittedBy,
+            approvalStatus: e.approvalStatus,
+            approvedAmount: e.approvedAmount !== null && e.approvedAmount !== undefined ? Number(e.approvedAmount) : undefined,
+            reviewer: e.reviewer ?? undefined,
+            reviewNotes: e.reviewNotes ?? undefined,
+            reviewedAt: e.reviewedAt ?? undefined,
+          })),
+          settlement: {
+            advanceIds: [],
+            totalAdvancesIssued: Number(authoritativeTrip.settlement?.totalAdvancesIssued || 0),
+            totalAdvancesAllocated: Number(authoritativeTrip.settlement?.totalAdvancesAllocated || 0),
+            totalApprovedExpenses: Number(authoritativeTrip.settlement?.totalApprovedExpenses || 0),
+            amountReturnedByDriver: Number(authoritativeTrip.settlement?.amountReturnedByDriver || 0),
+            otherValidCredits: Number(authoritativeTrip.settlement?.otherValidCredits || 0),
+            outstandingBalance: Number(authoritativeTrip.settlement?.outstandingBalance || 0),
+            status: authoritativeTrip.settlement?.status || 'pending',
+            authorizedPayrollRecoveryAmount: Number(authoritativeTrip.settlement?.authorizedPayrollRecoveryAmount || 0),
+            settledDate: authoritativeTrip.settlement?.settledDate ?? undefined,
+          },
+          fuelDeduction: {
+            benchmarkId: authoritativeTrip.fuelDeduction?.benchmarkId ?? matchedBenchmark?.id,
+            benchmarkName: matchedBenchmark?.name,
+            benchmarkMileage: Number(authoritativeTrip.fuelDeduction?.benchmarkMileage || matchedBenchmark?.expectedMileageKmPerLitre || 0),
+            tolerancePercent: Number(authoritativeTrip.fuelDeduction?.tolerancePercent || matchedBenchmark?.permittedTolerancePercent || 0),
+            expectedFuelLitres: Number(authoritativeTrip.fuelDeduction?.expectedFuelLitres || 0),
+            allowedFuelLitres: Number(authoritativeTrip.fuelDeduction?.allowedFuelLitres || 0),
+            excessFuelLitres: Number(authoritativeTrip.fuelDeduction?.excessFuelLitres || 0),
+            applicableFuelPrice: Number(authoritativeTrip.fuelDeduction?.applicableFuelPrice || settings.defaultFuelPricePerLitre),
+            potentialDeductionAmount: Number(authoritativeTrip.fuelDeduction?.potentialDeductionAmount || 0),
+            approvedDeductionAmount: Number(authoritativeTrip.fuelDeduction?.approvedDeductionAmount || 0),
+            calculationStatus: hasBenchmark ? 'calculated' : 'na',
+            reviewStatus: authoritativeTrip.fuelDeduction?.reviewStatus || 'pending_review',
+          },
+          tlcmIntegration: {
+            syncStatus: 'pending',
+            odometerSubmitted: Boolean(authoritativeTrip.odometer?.endingReading),
+            tyreDistanceAttributed: Boolean(authoritativeTrip.odometer?.tyreAttributionEligible),
+          },
+          createdAt: authoritativeTrip.createdAt,
+          updatedAt: authoritativeTrip.updatedAt,
+        };
+        onTripCreated(mappedAuthoritative);
+      }
       onClose();
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to create trip. Please verify inputs.');
@@ -1238,7 +1337,7 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
                   <input
                     type="number"
                     value={newExpAmount}
-                    onChange={e => setNewExpAmount(Number(e.target.value))}
+                    onChange={e => setNewExpAmount(e.target.value !== '' ? Number(e.target.value) : '')}
                     className="w-full px-2 py-1.5 rounded border border-gray-300 font-mono bg-white"
                   />
                   <button
@@ -1251,6 +1350,28 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
                 </div>
               </div>
             </div>
+
+            {unfinishedExpenseWarning && (
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span>{unfinishedExpenseWarning}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAddExpense}
+                    className="px-2.5 py-1 bg-emerald-700 text-white rounded font-semibold"
+                  >
+                    Add Entry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDiscardUnfinishedExpense}
+                    className="px-2.5 py-1 bg-white border border-amber-300 text-amber-900 rounded font-semibold"
+                  >
+                    Discard Entry
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Expense table */}
             <div className="divide-y divide-gray-200 border border-gray-200 rounded-xl overflow-hidden bg-white max-h-52 overflow-y-auto">
@@ -1483,7 +1604,15 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
             {currentStep < STEPS.length - 1 ? (
               <button
                 type="button"
-                onClick={() => setCurrentStep(s => Math.min(STEPS.length - 1, s + 1))}
+                onClick={() => {
+                  if (currentStep === 4 && hasUnfinishedExpense) {
+                    setUnfinishedExpenseWarning(
+                      'You have an unfinished expense entry. Click "Add Entry" to include it or "Discard Entry" before continuing.'
+                    );
+                    return;
+                  }
+                  setCurrentStep(s => Math.min(STEPS.length - 1, s + 1));
+                }}
                 className="px-4 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1 shadow-xs"
               >
                 <span>Next</span>
