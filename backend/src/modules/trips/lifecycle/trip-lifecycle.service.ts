@@ -550,7 +550,7 @@ export class TripLifecycleService {
         category: e.category,
         description: e.description,
         amount: e.amount.toString(),
-        expenseDate: e.expenseDate.toISOString().split('T')[0],
+        expenseDate: e.expenseDate.toISOString(),
         paymentMethod: e.paymentMethod,
         vendorName: e.vendorName,
         receiptReference: e.receiptReference,

@@ -55,7 +55,9 @@ export interface DriverLedgerCalculationResult {
 interface NormalizedTimelineItem {
   id: string;
   sourceTable: 'driver_advance_transactions' | 'trip_expenses';
-  dateKey: string; // YYYY-MM-DD
+  dateKey: string; // YYYY-MM-DD for period windowing
+  displayDate: string; // YYYY-MM-DD for advances, full ISO for expenses
+  sortTimestampMs: number;
   createdAtMs: number;
   createdAtIso: string;
   referenceNumber: string;
@@ -153,6 +155,8 @@ export class DriverLedgerEngine {
         id: tx.id,
         sourceTable: 'driver_advance_transactions',
         dateKey: toDateKey(tx.transactionDate),
+        displayDate: toDateKey(tx.transactionDate),
+        sortTimestampMs: new Date(tx.transactionDate).getTime(),
         createdAtMs: new Date(tx.createdAt).getTime(),
         createdAtIso: new Date(tx.createdAt).toISOString(),
         referenceNumber: tx.referenceNumber,
@@ -194,10 +198,13 @@ export class DriverLedgerEngine {
         ? dec(exp.approvedAmount)
         : dec(exp.amount);
 
+      const expDateObj = new Date(exp.expenseDate);
       timeline.push({
         id: exp.id,
         sourceTable: 'trip_expenses',
         dateKey: expDateKey,
+        displayDate: expDateObj.toISOString(),
+        sortTimestampMs: expDateObj.getTime(),
         createdAtMs: new Date(exp.createdAt).getTime(),
         createdAtIso: new Date(exp.createdAt).toISOString(),
         referenceNumber: exp.receiptReference || `EXP-${exp.id.slice(0, 8).toUpperCase()}`,
@@ -212,9 +219,10 @@ export class DriverLedgerEngine {
       });
     }
 
-    // 3. Deterministic chronological sort: transactionDate ASC, createdAt ASC, id ASC
+    // 3. Deterministic chronological sort: dateKey ASC, occurrence timestamp ASC, createdAt ASC, id ASC
     timeline.sort((a, b) => {
       if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+      if (a.sortTimestampMs !== b.sortTimestampMs) return a.sortTimestampMs - b.sortTimestampMs;
       if (a.createdAtMs !== b.createdAtMs) return a.createdAtMs - b.createdAtMs;
       return a.id.localeCompare(b.id);
     });
@@ -270,7 +278,7 @@ export class DriverLedgerEngine {
       periodEntries.push({
         id: item.id,
         sourceTable: item.sourceTable,
-        transactionDate: item.dateKey,
+        transactionDate: item.displayDate,
         createdAt: item.createdAtIso,
         referenceNumber: item.referenceNumber,
         transactionType: item.transactionType,

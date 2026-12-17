@@ -10,7 +10,8 @@ import {
   formatDateTime,
   formatKm,
   formatLitres,
-  formatMileage
+  formatMileage,
+  combineLocalDateAndTimeToIso
 } from '../../utils/formatters';
 import {
   FileSpreadsheet,
@@ -88,6 +89,9 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   const [newDesc, setNewDesc] = useState('');
   const [newAmount, setNewAmount] = useState<number>(500);
   const [newReceipt, setNewReceipt] = useState('');
+  const [newExpDate, setNewExpDate] = useState('');
+  const [newExpTime, setNewExpTime] = useState('');
+  const [expenseFormError, setExpenseFormError] = useState<string | null>(null);
 
   // Edit tonnage modal/inline state
   const [isEditingTonnage, setIsEditingTonnage] = useState(false);
@@ -120,6 +124,22 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   const handleCreateExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!trip?.id || newAmount <= 0) return;
+    setExpenseFormError(null);
+
+    if (!newExpDate) {
+      setExpenseFormError('Expense Date is required.');
+      return;
+    }
+    if (!newExpTime) {
+      setExpenseFormError('Expense Time is required.');
+      return;
+    }
+    const isoTimestamp = combineLocalDateAndTimeToIso(newExpDate, newExpTime);
+    if (!isoTimestamp) {
+      setExpenseFormError('Please enter a valid expense date and time.');
+      return;
+    }
+
     try {
       await expenseApi.submit({
         tripId: trip.id,
@@ -127,13 +147,16 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
         category: newCategory.toLowerCase(),
         description: newDesc.trim() || `${newCategory} expense`,
         amount: Number(newAmount),
-        expenseDate: new Date().toISOString().split('T')[0],
+        expenseDate: isoTimestamp,
         paymentMethod: 'cash',
         receiptReference: newReceipt.trim() || undefined,
       });
       setIsAddingExpense(false);
       setNewDesc('');
       setNewReceipt('');
+      setNewExpDate('');
+      setNewExpTime('');
+      setExpenseFormError(null);
       await Promise.all([refreshExpenses(), refreshTrips(), refreshAdvances(), refreshDrivers()]);
       if (trip?.id) {
         settlementApi.getCalculation(trip.id).then(setBackendCalculation).catch(() => {});
@@ -653,6 +676,32 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
                     />
                   </div>
                   <div>
+                    <label className="block text-[11px] font-semibold text-gray-700 mb-0.5">Expense Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={newExpDate}
+                      onChange={e => {
+                        setNewExpDate(e.target.value);
+                        setExpenseFormError(null);
+                      }}
+                      className="w-full px-2 py-1 rounded border border-gray-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-700 mb-0.5">Expense Time *</label>
+                    <input
+                      type="time"
+                      required
+                      value={newExpTime}
+                      onChange={e => {
+                        setNewExpTime(e.target.value);
+                        setExpenseFormError(null);
+                      }}
+                      className="w-full px-2 py-1 rounded border border-gray-300 bg-white"
+                    />
+                  </div>
+                  <div>
                     <label className="block text-[11px] font-semibold text-gray-700 mb-0.5">Description *</label>
                     <input
                       type="text"
@@ -664,6 +713,9 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
                     />
                   </div>
                 </div>
+                {expenseFormError && (
+                  <p className="text-[11px] text-rose-700 font-semibold">{expenseFormError}</p>
+                )}
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
@@ -697,7 +749,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
                       </div>
                       <p className="text-gray-600 mt-0.5">{exp.description}</p>
                       <span className="text-[10px] text-gray-400">
-                        Receipt: {exp.receiptReference || 'None'} • Payment: {exp.paymentMethod}
+                        Occurred: {formatDateTime(exp.expenseDate)} • Receipt: {exp.receiptReference || 'None'} • Payment: {exp.paymentMethod}
                       </span>
                     </div>
 

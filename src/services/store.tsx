@@ -199,7 +199,7 @@ export const FleetStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       category: e.category,
       description: e.description,
       amount: Number(e.amount || 0),
-      expenseDate: e.expenseDate ? e.expenseDate.split('T')[0] : '',
+      expenseDate: e.expenseDate || '',
       paymentMethod: e.paymentMethod || 'Cash',
       receiptReference: e.receiptReference || undefined,
       submittedBy: e.submittedBy || 'Driver',

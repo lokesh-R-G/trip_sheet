@@ -8,7 +8,7 @@ import {
   calculateFuelDeduction,
   calculateSettlementBalance
 } from '../../utils/calculations';
-import { formatCurrency, formatKm, formatLitres, formatMileage } from '../../utils/formatters';
+import { formatCurrency, formatDateTime, formatKm, formatLitres, formatMileage, combineLocalDateAndTimeToIso } from '../../utils/formatters';
 import {
   Check,
   ChevronRight,
@@ -267,10 +267,15 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
   const [newExpCategory, setNewExpCategory] = useState<ExpenseCategory>('Tolls');
   const [newExpDesc, setNewExpDesc] = useState('');
   const [newExpAmount, setNewExpAmount] = useState<number | ''>('');
+  const [newExpDate, setNewExpDate] = useState('');
+  const [newExpTime, setNewExpTime] = useState('');
   const [unfinishedExpenseWarning, setUnfinishedExpenseWarning] = useState<string | null>(null);
 
   const hasUnfinishedExpense = Boolean(
-    (newExpAmount !== '' && Number(newExpAmount) > 0) || newExpDesc.trim().length > 0
+    (newExpAmount !== '' && Number(newExpAmount) > 0) ||
+      newExpDesc.trim().length > 0 ||
+      newExpDate !== '' ||
+      newExpTime !== ''
   );
 
   const handleAddExpense = (): boolean => {
@@ -283,6 +288,20 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
       setUnfinishedExpenseWarning('Expense description must be at least 2 characters.');
       return false;
     }
+    if (!newExpDate) {
+      setUnfinishedExpenseWarning('Expense Date is required.');
+      return false;
+    }
+    if (!newExpTime) {
+      setUnfinishedExpenseWarning('Expense Time is required.');
+      return false;
+    }
+    const isoTimestamp = combineLocalDateAndTimeToIso(newExpDate, newExpTime);
+    if (!isoTimestamp) {
+      setUnfinishedExpenseWarning('Please enter a valid expense date and time.');
+      return false;
+    }
+
     const newExp: TripExpense = {
       id: `exp-${Date.now()}`,
       tripId: '',
@@ -290,7 +309,7 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
       category: newExpCategory,
       description: trimmedDesc || `${newExpCategory} expense`,
       amount: Number(newExpAmount),
-      expenseDate: new Date().toISOString().split('T')[0],
+      expenseDate: isoTimestamp,
       paymentMethod: 'Cash',
       receiptReference: '',
       submittedBy: drivers.find(d => d.id === driverId)?.fullName || 'Driver',
@@ -299,6 +318,8 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
     setExpenses(prev => [...prev, newExp]);
     setNewExpDesc('');
     setNewExpAmount('');
+    setNewExpDate('');
+    setNewExpTime('');
     setUnfinishedExpenseWarning(null);
     return true;
   };
@@ -306,6 +327,8 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
   const handleDiscardUnfinishedExpense = () => {
     setNewExpDesc('');
     setNewExpAmount('');
+    setNewExpDate('');
+    setNewExpTime('');
     setUnfinishedExpenseWarning(null);
   };
 
@@ -1304,9 +1327,9 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
             </p>
 
             {/* Quick add expense */}
-            <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl grid grid-cols-4 gap-2 items-end">
+            <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">Category</label>
+                <label className="block font-semibold text-gray-700 mb-1">Category *</label>
                 <select
                   value={newExpCategory}
                   onChange={e => setNewExpCategory(e.target.value as any)}
@@ -1321,7 +1344,31 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
                   <option value="Other Operational">Other Operational</option>
                 </select>
               </div>
-              <div className="col-span-2">
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Expense Date *</label>
+                <input
+                  type="date"
+                  value={newExpDate}
+                  onChange={e => {
+                    setNewExpDate(e.target.value);
+                    setUnfinishedExpenseWarning(null);
+                  }}
+                  className="w-full px-2 py-1.5 rounded border border-gray-300 bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Expense Time *</label>
+                <input
+                  type="time"
+                  value={newExpTime}
+                  onChange={e => {
+                    setNewExpTime(e.target.value);
+                    setUnfinishedExpenseWarning(null);
+                  }}
+                  className="w-full px-2 py-1.5 rounded border border-gray-300 bg-white"
+                />
+              </div>
+              <div className="sm:col-span-2">
                 <label className="block font-semibold text-gray-700 mb-1">Description</label>
                 <input
                   type="text"
@@ -1332,7 +1379,7 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">Amount (₹)</label>
+                <label className="block font-semibold text-gray-700 mb-1">Amount (₹) *</label>
                 <div className="flex gap-2">
                   <input
                     type="number"
@@ -1380,6 +1427,9 @@ export const TripWizardModal: React.FC<TripWizardModalProps> = ({
                   <div>
                     <span className="font-semibold text-gray-800">{exp.category}</span>
                     <span className="text-gray-400 ml-2">({exp.description})</span>
+                    <span className="text-[10px] ml-2 text-gray-500 font-mono">
+                      {formatDateTime(exp.expenseDate)}
+                    </span>
                     <span className="text-[10px] ml-2 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-bold uppercase">
                       {exp.approvalStatus}
                     </span>

@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { advanceApi } from '../../services/api';
 import { DriverLedgerResponse, DriverLedgerEntry } from '../../types';
 import { Badge } from '../../components/common/Badge';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
 import { AlertCircle, Calendar, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 
 interface DriverLedgerViewProps {
@@ -258,7 +258,9 @@ export const DriverLedgerView: React.FC<DriverLedgerViewProps> = ({
                   return (
                     <tr key={`${entry.sourceTable}-${entry.id}`} className="hover:bg-gray-50/70">
                       <td className="px-3 py-2 whitespace-nowrap text-gray-700">
-                        {formatDate(entry.transactionDate)}
+                        {entry.sourceTable === 'trip_expenses'
+                          ? formatDateTime(entry.transactionDate)
+                          : formatDate(entry.transactionDate)}
                       </td>
                       <td className="px-3 py-2 font-mono font-semibold text-gray-900 whitespace-nowrap">
                         {entry.referenceNumber}

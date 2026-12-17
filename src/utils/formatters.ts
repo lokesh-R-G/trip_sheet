@@ -57,6 +57,48 @@ export function formatDateTime(dateTimeString?: string): string {
   }
 }
 
+/**
+ * Combines explicit YYYY-MM-DD and HH:mm operator inputs into a timezone-aware ISO-8601 string
+ * preserving the operator's local date, time, and offset (e.g. 2026-12-16T10:30:00+05:30).
+ * Returns null if either value is missing or invalid.
+ */
+export function combineLocalDateAndTimeToIso(dateStr: string, timeStr: string): string | null {
+  const dMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || '').trim());
+  const tMatch = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec((timeStr || '').trim());
+  if (!dMatch || !tMatch) return null;
+
+  const year = Number(dMatch[1]);
+  const month = Number(dMatch[2]);
+  const day = Number(dMatch[3]);
+  const hour = Number(tMatch[1]);
+  const minute = Number(tMatch[2]);
+  const second = tMatch[3] ? Number(tMatch[3]) : 0;
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) return null;
+
+  const localDate = new Date(year, month - 1, day, hour, minute, second, 0);
+  if (
+    isNaN(localDate.getTime()) ||
+    localDate.getFullYear() !== year ||
+    localDate.getMonth() !== month - 1 ||
+    localDate.getDate() !== day ||
+    localDate.getHours() !== hour ||
+    localDate.getMinutes() !== minute
+  ) {
+    return null;
+  }
+
+  const offsetMinutes = -localDate.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const absOffset = Math.abs(offsetMinutes);
+  const offsetHours = String(Math.floor(absOffset / 60)).padStart(2, '0');
+  const offsetMins = String(absOffset % 60).padStart(2, '0');
+
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}:${pad2(second)}${sign}${offsetHours}:${offsetMins}`;
+}
+
 export function getStatusBadgeClasses(status?: string | null): string {
   if (!status) {
     return 'bg-gray-100 text-gray-700 border-gray-200';

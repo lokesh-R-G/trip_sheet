@@ -4,7 +4,7 @@ import { expenseApi } from '../../services/api';
 import { TripExpense, ExpenseApprovalStatus } from '../../types';
 import { DataTable, Column } from '../../components/common/DataTable';
 import { Badge } from '../../components/common/Badge';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency, formatDateTime } from '../../utils/formatters';
 import { Receipt, Check, X, ShieldAlert, CheckCircle2 } from 'lucide-react';
 
 export const TripExpenseApprovalView: React.FC = () => {
@@ -104,9 +104,9 @@ export const TripExpenseApprovalView: React.FC = () => {
     },
     {
       key: 'expenseDate',
-      header: 'Date',
+      header: 'Date & Time',
       sortable: true,
-      render: e => <span>{formatDate(e.expenseDate)}</span>
+      render: e => <span>{formatDateTime(e.expenseDate)}</span>
     },
     {
       key: 'paymentMethod',
