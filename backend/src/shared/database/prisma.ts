@@ -8,6 +8,14 @@ class DatabaseManager {
 
   public static getClient(): PrismaClient {
     if (!DatabaseManager.instance) {
+      if (process.env.VITEST === 'true') {
+        const dbUrl = process.env.DATABASE_URL || '';
+        if (!process.env.TEST_DATABASE_URL || dbUrl !== process.env.TEST_DATABASE_URL) {
+          throw new Error(
+            '[PRISMA TEST GUARD] Refusing to initialize PrismaClient in Vitest without TEST_DATABASE_URL isolation.'
+          );
+        }
+      }
       DatabaseManager.instance = new PrismaClient({
         log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
       });

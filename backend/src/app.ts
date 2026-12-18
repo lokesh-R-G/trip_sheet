@@ -15,11 +15,41 @@ import { vehicleRouter } from './modules/vehicles/vehicle.routes.js';
 import { salaryStructureRouter } from './modules/salary-structures/salary-structure.routes.js';
 import { payrollRouter } from './modules/payroll/payroll.routes.js';
 import { integrationJobRouter } from './modules/integrations/integration-job.routes.js';
+import { authRouter } from './modules/auth/auth.routes.js';
+import { userRouter } from './modules/users/user.routes.js';
+import { securitySettingsRouter } from './modules/security-settings/security-settings.routes.js';
+import { adminSessionRouter } from './modules/sessions/admin-session.routes.js';
 import { bataPolicyService } from './modules/bata/bata-policy.service.js';
 import { AppError } from './shared/errors/index.js';
 import { prisma } from './shared/database/prisma.js';
 
 export const app = express();
+
+// Trust reverse proxy only when explicitly configured
+if (process.env.TRUST_PROXY === 'true') {
+  app.set('trust proxy', 1);
+}
+
+// Explicit credentialed CORS when CORS_ORIGIN is configured (never wildcard with credentials)
+const configuredCorsOrigin = process.env.CORS_ORIGIN?.trim();
+if (configuredCorsOrigin && configuredCorsOrigin !== '*') {
+  const allowedOrigins = configuredCorsOrigin.split(',').map((o) => o.trim()).filter(Boolean);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,x-csrf-token,x-actor-id,x-request-id');
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+}
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -72,6 +102,10 @@ app.use('/api/v1/settlements', settlementRouter);
 app.use('/api/v1/salary-structures', salaryStructureRouter);
 app.use('/api/v1/payroll', payrollRouter);
 app.use('/api/v1/integration-jobs', integrationJobRouter);
+app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/users', userRouter);
+app.use('/api/v1/security-settings', securitySettingsRouter);
+app.use('/api/v1/admin', adminSessionRouter);
 
 app.get('/api/v1/bata/status', (_req: Request, res: Response) => {
   res.status(200).json({

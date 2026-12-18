@@ -1,0 +1,24 @@
+# Trip Sheet Management System — Phase 4 Command Execution Log
+
+**Repository:** `C:\Trip_sheet\trip_sheet`  
+**Shell:** Windows PowerShell 5.1  
+**Working Directory:** `C:\Trip_sheet\trip_sheet`  
+**Secret Redaction Policy:** All passwords, HMAC secrets, SMTP credentials, and connection strings are redacted.
+
+| Seq | Stage | Command (Redacted) | Purpose | Exit Code | Result | Output Summary | Side Effects | Follow-up |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | Prisma DLL Fix | `taskkill /PID 1648 /T /F; Start-Sleep -Seconds 1; npx prisma generate` | Stop repo `npm run server` holding DLL and regenerate Prisma Client | 0 | Success | Terminated PID 1648 tree; generated Prisma Client v6.19.3 in 633ms | Stopped dev backend server | Isolate `trip_test` |
+| 2 | Test DB Setup | `psql ... CREATE DATABASE trip_test; npx prisma migrate deploy` | Create isolated `trip_test` and apply migrations | 1 | Partial (`P3018` on fresh deploy due to UTC/IST timestamp order) | `phase2_user_sessions` (053452) sorted before `phase1_user_identity` (105500) | `trip_test` created | Sync `trip_test` via `db push` + `migrate resolve` |
+| 3 | Test DB Sync | `npx prisma db push --force-reset --skip-generate; <resolve 9 migrations>; npx prisma migrate status` | Sync `trip_test` schema and mark 9 migrations applied | 0 | Success | `trip_test` synced; 9/9 migrations up to date | `trip_test` ready; added `TEST_DATABASE_URL` to `.env` | Verify OTP tests on `trip_test` |
+| 4 | Phase 3 Verify | `npx vitest run backend/src/modules/otp/otp-email.integration.test.ts` | Verify OTP attempt persistence & tests run on `trip_test` | 0 | Success | 1 file, 5/5 tests passed (2.77s) | Test rows in `trip_test` only | Backup `trip_new` |
+| 5 | DB Backup | `pg_dump "<REDACTED_DATABASE_URL>" --format=plain --no-owner --no-privileges --file="<BACKUP_PATH>\trip_new_backup_phase4_20261218.sql"` | Full backup of `trip_new` before Phase 4 migration | 0 | Success | 304,950 bytes plain SQL dump | Created backup outside repo | Generate Phase 4 migration |
+| 6 | Migration Gen | `npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --script` | Generate additive Phase 4 SQL | 0 | Success | Generated `security_settings` + `user_otp_challenges.otp_length`/`max_attempts` | Saved to `20261218130000_phase4_security_settings/migration.sql` | Apply to both DBs |
+| 7 | Migration Apply | `npx prisma migrate deploy` (on `trip_new` & `trip_test`); `npx prisma generate` | Apply Phase 4 migration to both DBs and regenerate client | 0 | Success | 10/10 migrations applied on both DBs; Prisma Client v6.19.3 generated | Created `security_settings` | Seed `GLOBAL` policy |
+| 8 | Policy Seed | `npx tsx scripts/seed-security-settings.ts; npx tsx scripts/seed-security-settings.ts` | Seed `GLOBAL` policy in `trip_new` and verify idempotency | 0 | Success | Run 1: `created [v1]`; Run 2: `already_exists [v1]` | 1 row in `trip_new.security_settings` | Seed `trip_test` |
+| 9 | Test Policy Seed | `$env:DATABASE_URL=<TEST_URL>; npx tsx scripts/seed-security-settings.ts` | Seed `GLOBAL` policy in `trip_test` | 0 | Success | `created [v1]` | 1 row in `trip_test.security_settings` | Implement Phase 4 |
+| 10 | IAM Tests (Run 1) | `npx vitest run ...security-settings... ...otp-email... ...auth... ...users...` | Run all 4 IAM suites on `trip_test` | 1 | 22/23 passed | `user.integration.test.ts` expected `0001` pre-seeded in `trip_test` | Test rows in `trip_test` | Make `0001` test self-contained |
+| 11 | Lint & Build | `npm run lint; npm run build` | Verify TypeScript and Vite production build | 0 (build) / 1 (lint pre-existing) | Success (0 new TS errors) | Only 8 pre-existing TS errors; `vite build` succeeded in 2.32s | Updated `dist/` | Re-run IAM tests |
+| 12 | IAM Tests (Run 2) | `npx vitest run ...security-settings... ...otp-email... ...auth... ...users...` | Re-run all 4 IAM suites on `trip_test` | 0 | Success | 4 files passed, 23/23 tests passed (15.29s) | Test rows in `trip_test` only | Run full suite |
+| 13 | Full Suite | `npm test` | Run all 31 Vitest files against `trip_test` | 1 | Success for IAM (pre-existing failures only) | 27/31 files passed (213 passed, 3 skipped, 12 pre-existing failed) | Zero writes to `trip_new` | Verify `trip_new` & runtime |
+| 14 | DB Verification | `npx tsx <inline> ...; npx prisma migrate status` | Verify `trip_new` `security_settings`, `GLOBAL` v1, zero test contamination | 0 | Success | `users: 1`, `sessions: 0`, `security_settings: 1`, 10/10 migrations up to date | None | Runtime startup check |
+| 15 | Runtime Check | `Start-Process npx.cmd "tsx backend/src/server.ts"` (`PORT=5099`) + `Invoke-WebRequest` | Verify live server startup, health, and 401 auth on Phase 4 endpoints | 0 | Success | `/health` -> `200`, `/security-settings` -> `401`, `/admin/sessions` -> `401` | Temporary process stopped | Write Phase 4 docs |

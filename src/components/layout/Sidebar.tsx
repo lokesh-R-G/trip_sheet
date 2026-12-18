@@ -45,6 +45,8 @@ export type PageId =
   | 'tlcm-integration'
   | 'integration-logs'
   | 'users-permissions'
+  | 'security-settings'
+  | 'active-sessions'
   | 'audit-logs'
   | 'settings';
 
@@ -155,6 +157,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       group: 'Administration',
       items: [
         { id: 'users-permissions' as PageId, label: 'Users & Permissions', icon: ShieldCheck },
+        { id: 'security-settings' as PageId, label: 'Security Settings', icon: Shield },
+        { id: 'active-sessions' as PageId, label: 'Active Sessions', icon: History },
         { id: 'audit-logs' as PageId, label: 'Audit Logs', icon: ClipboardList },
         { id: 'settings' as PageId, label: 'System Settings', icon: Sliders }
       ]

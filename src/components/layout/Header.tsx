@@ -10,10 +10,13 @@ import {
   Network,
   RotateCcw,
   CheckCircle2,
-  ExternalLink
+  ExternalLink,
+  LogOut
 } from 'lucide-react';
 import { PageId } from './Sidebar';
 import { useFleetStore } from '../../services/store';
+import { useAuth } from '../../features/auth/useAuth';
+import { MySessionsModal } from '../../features/auth/MySessionsModal';
 
 interface HeaderProps {
   currentPage: PageId;
@@ -27,7 +30,9 @@ export const Header: React.FC<HeaderProps> = ({
   isSidebarCollapsed
 }) => {
   const { trips, advances, integrationJobs, payrollRuns, resetAllData } = useFleetStore();
+  const { user, logout } = useAuth();
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
+  const [isMySessionsOpen, setIsMySessionsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Collect actionable alerts
@@ -266,17 +271,37 @@ export const Header: React.FC<HeaderProps> = ({
           <RotateCcw className="w-4 h-4" />
         </button>
 
-        {/* User Profile */}
+        {/* User Profile & Logout */}
         <div className="flex items-center gap-2 pl-2 border-l border-gray-200">
-          <div className="w-8 h-8 rounded-full bg-emerald-700 text-white font-bold flex items-center justify-center text-xs shadow-xs">
-            FO
-          </div>
-          <div className="hidden lg:block text-left">
-            <div className="text-xs font-semibold text-gray-900 leading-none">Fleet Admin</div>
-            <div className="text-[10px] text-gray-500 mt-0.5">Operations & Accounts</div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setIsMySessionsOpen(true)}
+            title="View & manage my active sessions"
+            className="flex items-center gap-2 text-left hover:bg-gray-50 rounded-lg p-1 transition-colors cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-full bg-emerald-700 text-white font-bold flex items-center justify-center text-xs shadow-xs">
+              {user?.fullName ? user.fullName.charAt(0).toUpperCase() : 'U'}
+            </div>
+            <div className="hidden lg:block text-left">
+              <div className="text-xs font-semibold text-gray-900 leading-none">
+                {user?.fullName || 'Authenticated User'}
+              </div>
+              <div className="text-[10px] text-gray-500 mt-0.5 font-mono">
+                ID: {user?.userCode || '—'} • Sessions
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            title="Sign out"
+            className="ml-1 p-2 text-gray-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors border border-gray-200 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </div>
+      <MySessionsModal isOpen={isMySessionsOpen} onClose={() => setIsMySessionsOpen(false)} />
     </header>
   );
 };

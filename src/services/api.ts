@@ -5,6 +5,26 @@
 
 const API_BASE = '/api/v1';
 
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function setOnUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
+function getCsrfTokenFromCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie
+    .split(';')
+    .map((c) => c.trim())
+    .find((c) => c.startsWith('ts_csrf='));
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match.slice('ts_csrf='.length));
+  } catch {
+    return match.slice('ts_csrf='.length);
+  }
+}
+
 export class ApiError extends Error {
   public statusCode: number;
   public code?: string;
@@ -27,13 +47,22 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers.set('Content-Type', 'application/json');
   }
 
-  // Supply default actor header for audit & authorized actions
-  if (!headers.has('x-actor-id')) {
+  const method = (options.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const csrf = getCsrfTokenFromCookie();
+    if (csrf && !headers.has('x-csrf-token')) {
+      headers.set('x-csrf-token', csrf);
+    }
+  }
+
+  // Supply default actor header for legacy operational endpoints until Phase 7 cutover
+  if (!endpoint.startsWith('/auth') && !endpoint.startsWith('/users') && !headers.has('x-actor-id')) {
     headers.set('x-actor-id', 'OperationsOfficer');
   }
 
   const response = await fetch(url, {
     ...options,
+    credentials: 'include',
     headers,
   });
 
@@ -48,6 +77,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !endpoint.startsWith('/auth/login') && onUnauthorizedHandler) {
+      onUnauthorizedHandler();
+    }
     const errorMsg = json?.error?.message || json?.message || `Request failed with HTTP ${response.status}`;
     const errorCode = json?.error?.code || json?.code;
     const errorDetails = json?.error?.details || json?.details;
@@ -518,5 +550,241 @@ export const auditApi = {
     if (params?.entityId) q.append('entityId', params.entityId);
     if (params?.limit) q.append('limit', String(params.limit || 50));
     return request<any[]>(`/audit-logs?${q.toString()}`);
+  },
+};
+
+// ==========================================
+// 12. USERS (IAM PHASE 1) API
+// ==========================================
+async function requestWithMeta<T>(endpoint: string, options: RequestInit = {}): Promise<{ data: T; meta?: { total: number; page: number; limit: number } }> {
+  const url = `${API_BASE}${endpoint}`;
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
+    headers.set('Content-Type', 'application/json');
+  }
+  const method = (options.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const csrf = getCsrfTokenFromCookie();
+    if (csrf && !headers.has('x-csrf-token')) {
+      headers.set('x-csrf-token', csrf);
+    }
+  }
+  const response = await fetch(url, { ...options, credentials: 'include', headers });
+  const text = await response.text();
+  let json: any = null;
+  if (text) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+  }
+  if (!response.ok) {
+    if (response.status === 401 && onUnauthorizedHandler) {
+      onUnauthorizedHandler();
+    }
+    throw new ApiError(
+      json?.error?.message || json?.message || `Request failed with HTTP ${response.status}`,
+      response.status,
+      json?.error?.code || json?.code,
+      json?.error?.details || json?.details
+    );
+  }
+  return { data: json?.data, meta: json?.meta };
+}
+
+// ==========================================
+// 13. AUTHENTICATION API (PHASE 2)
+// ==========================================
+export interface AuthApiResponse {
+  user: {
+    id: string;
+    userCode: string;
+    fullName: string;
+    email: string;
+    driverId: string | null;
+    isBootstrapAdmin: boolean;
+  };
+  mustChangePassword: boolean;
+  session: {
+    expiresAt: string;
+    absoluteExpiresAt: string;
+  };
+  sessionWarningMinutes?: number;
+}
+
+export const authApi = {
+  login: async (userCode: string, password: string) => {
+    return request<AuthApiResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ userCode, password }),
+    });
+  },
+  me: async () => {
+    return request<AuthApiResponse>('/auth/me');
+  },
+  changePassword: async (data: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => {
+    return request<AuthApiResponse>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  logout: async () => {
+    return request<{ loggedOut: boolean }>('/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+  requestActivation: async (userCode: string) => {
+    return request<{ accepted: boolean; message: string }>('/auth/activation/request', {
+      method: 'POST',
+      body: JSON.stringify({ userCode }),
+    });
+  },
+  completeActivation: async (data: {
+    userCode: string;
+    otp: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => {
+    return request<{ activated: boolean; userCode: string }>('/auth/activation/complete', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  forgotPassword: async (userCode: string) => {
+    return request<{ accepted: boolean; message: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ userCode }),
+    });
+  },
+  completePasswordReset: async (data: {
+    userCode: string;
+    otp: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => {
+    return request<{ reset: boolean; userCode: string }>('/auth/reset-password/complete', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  touchActivity: async () => {
+    return request<{ session: { expiresAt: string; absoluteExpiresAt: string; lastActivityAt: string } }>(
+      '/auth/activity',
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+  },
+  listSessions: async () => {
+    return request<any[]>('/auth/sessions');
+  },
+  revokeSession: async (sessionId: string) => {
+    return request<{ revoked: boolean; currentSessionRevoked: boolean }>(
+      `/auth/sessions/${sessionId}`,
+      { method: 'DELETE' }
+    );
+  },
+  revokeOtherSessions: async () => {
+    return request<{ revokedCount: number }>('/auth/sessions/revoke-others', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+};
+
+// ==========================================
+// 14. SECURITY SETTINGS & ADMIN SESSIONS API (PHASE 4)
+// ==========================================
+export const securitySettingsApi = {
+  get: async () => request<any>('/security-settings'),
+  update: async (payload: Record<string, unknown>) =>
+    request<any>('/security-settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  emailReadiness: async () => request<any>('/security-settings/email-readiness'),
+  verifySmtp: async () =>
+    request<{ verified: boolean; code: string; checkedAt: string; missingKeys?: string[] }>(
+      '/security-settings/verify-smtp',
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
+};
+
+export const adminSessionsApi = {
+  list: async (params?: { page?: number; limit?: number; search?: string; state?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.search) q.append('search', params.search);
+    if (params?.state) q.append('state', params.state);
+    const qs = q.toString();
+    return requestWithMeta<any[]>(`/admin/sessions${qs ? `?${qs}` : ''}`);
+  },
+  revoke: async (sessionId: string, reason: string) =>
+    request<{ revoked: boolean }>(`/admin/sessions/${sessionId}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  revokeAllForUser: async (userId: string, reason: string) =>
+    request<{ revokedCount: number }>(`/admin/users/${userId}/sessions/revoke-all`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+};
+
+export const usersApi = {
+  list: async (params?: { page?: number; limit?: number; search?: string; status?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.search) q.append('search', params.search);
+    if (params?.status) q.append('status', params.status);
+    const qs = q.toString();
+    return requestWithMeta<any[]>(`/users${qs ? `?${qs}` : ''}`);
+  },
+  getById: async (id: string) => {
+    return request<any>(`/users/${id}`);
+  },
+  create: async (data: {
+    userCode: string;
+    fullName: string;
+    email: string;
+    phone?: string | null;
+    driverId?: string | null;
+  }) => {
+    return request<any>('/users', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  update: async (
+    id: string,
+    data: {
+      fullName?: string;
+      email?: string;
+      phone?: string | null;
+      driverId?: string | null;
+    }
+  ) => {
+    return request<any>(`/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+  changeStatus: async (id: string, data: { status: string; reason?: string }) => {
+    return request<any>(`/users/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+  resendActivation: async (id: string) => {
+    return request<any>(`/users/${id}/resend-activation`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
   },
 };

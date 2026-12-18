@@ -496,3 +496,32 @@ export interface SystemSettings {
   tlcmApiKeyConfigured: boolean;
   autoHoldTyreAttributionOnDiscrepancy: boolean;
 }
+
+export type UserAccountStatus = 'pending_activation' | 'active' | 'inactive' | 'suspended';
+
+export interface UserAccount {
+  id: string;
+  userCode: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  driverId: string | null;
+  driver: {
+    id: string;
+    driverNumber: string;
+    fullName: string;
+    status: string;
+  } | null;
+  status: UserAccountStatus;
+  isActivated: boolean;
+  activatedAt: string | null;
+  isBootstrapAdmin: boolean;
+  createdByUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  latestActivationEmail?: {
+    status: string;
+    attemptedAt: string;
+    failureCode: string | null;
+  } | null;
+}

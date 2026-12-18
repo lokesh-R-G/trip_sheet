@@ -38,6 +38,7 @@ model Driver {
   payrollRecords     PayrollRecord[]
   attendances        DriverAttendance[]
   statutoryProfile   DriverStatutoryProfile?
+  userAccount        User?
 
   @@index([status])
   @@index([currentVehicleId])
@@ -703,4 +704,166 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([timestamp])
   @@map("audit_logs")
+}
+
+// ========================================================
+// 7. Identity and Access Management (Phase 1)
+// ========================================================
+
+model User {
+  id               String    @id @default(uuid()) @db.Uuid
+  userCode         String    @unique @map("user_code") @db.VarChar(20)
+  fullName         String    @map("full_name") @db.VarChar(255)
+  email            String    @db.VarChar(255)
+  phone            String?   @db.VarChar(30)
+  driverId         String?   @unique @map("driver_id") @db.Uuid
+  status           String    @default("pending_activation") @db.VarChar(30) // pending_activation, active, inactive, suspended
+  isActivated      Boolean   @default(false) @map("is_activated")
+  activatedAt      DateTime? @map("activated_at") @db.Timestamptz(6)
+  isBootstrapAdmin Boolean   @default(false) @map("is_bootstrap_admin")
+  createdByUserId  String?   @map("created_by_user_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  driver                  Driver?            @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  credential              UserCredential?
+  sessions                UserSession[]
+  otpChallenges           UserOtpChallenge[]
+  emailDeliveryLogs       EmailDeliveryLog[]
+  updatedSecuritySettings SecuritySettings[] @relation("SecuritySettingsUpdatedBy")
+  createdBy               User?              @relation("UserCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdUsers            User[]             @relation("UserCreatedBy")
+
+  @@index([status])
+  @@index([email])
+  @@index([createdByUserId])
+  @@map("users")
+}
+
+model UserCredential {
+  userId              String    @id @map("user_id") @db.Uuid
+  passwordHash        String?   @map("password_hash") @db.VarChar(255)
+  mustChangePassword  Boolean   @default(true) @map("must_change_password")
+  passwordUpdatedAt   DateTime? @map("password_updated_at") @db.Timestamptz(6)
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastLoginAt         DateTime? @map("last_login_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_credentials")
+}
+
+model UserSession {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  tokenHash         String    @unique @map("token_hash") @db.VarChar(64)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastActivityAt    DateTime  @map("last_activity_at") @db.Timestamptz(6)
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(6)
+  absoluteExpiresAt DateTime  @map("absolute_expires_at") @db.Timestamptz(6)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revocationReason  String?   @map("revocation_reason") @db.VarChar(100)
+  ipAddress         String?   @map("ip_address") @db.VarChar(45)
+  userAgent         String?   @map("user_agent") @db.VarChar(512)
+
+  // Relations (Restrict preserves prohibition on hard-deleting user identities)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([absoluteExpiresAt])
+  @@map("user_sessions")
+}
+
+model UserOtpChallenge {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @map("user_id") @db.Uuid
+  purpose            String    @db.VarChar(30) // account_activation, password_reset
+  otpHash            String    @map("otp_hash") @db.VarChar(128)
+  emailSnapshot      String    @map("email_snapshot") @db.VarChar(255)
+  otpLength          Int       @default(6) @map("otp_length")
+  maxAttempts        Int       @default(5) @map("max_attempts")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt          DateTime  @map("expires_at") @db.Timestamptz(6)
+  failedAttempts     Int       @default(0) @map("failed_attempts")
+  verifiedAt         DateTime? @map("verified_at") @db.Timestamptz(6)
+  consumedAt         DateTime? @map("consumed_at") @db.Timestamptz(6)
+  invalidatedAt      DateTime? @map("invalidated_at") @db.Timestamptz(6)
+  invalidationReason String?   @map("invalidation_reason") @db.VarChar(100)
+  requestIp          String?   @map("request_ip") @db.VarChar(45)
+
+  // Relations
+  user         User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  deliveryLogs EmailDeliveryLog[]
+
+  @@index([userId, purpose, createdAt])
+  @@index([expiresAt])
+  @@index([consumedAt])
+  @@index([invalidatedAt])
+  @@map("user_otp_challenges")
+}
+
+model EmailDeliveryLog {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  challengeId       String?   @map("challenge_id") @db.Uuid
+  recipientEmail    String    @map("recipient_email") @db.VarChar(255)
+  templateType      String    @map("template_type") @db.VarChar(50) // account_activation, password_recovery
+  status            String    @default("pending") @db.VarChar(30) // pending, accepted_by_smtp, failed, unknown
+  providerMessageId String?   @map("provider_message_id") @db.VarChar(255)
+  attemptCount      Int       @default(1) @map("attempt_count")
+  failureCode       String?   @map("failure_code") @db.VarChar(100)
+  attemptedAt       DateTime  @default(now()) @map("attempted_at") @db.Timestamptz(6)
+  failedAt          DateTime? @map("failed_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  user      User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  challenge UserOtpChallenge? @relation(fields: [challengeId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([challengeId])
+  @@index([status])
+  @@map("email_delivery_logs")
+}
+
+model SecuritySettings {
+  id                       String   @id @default(uuid()) @db.Uuid
+  singletonKey             String   @unique @default("GLOBAL") @map("singleton_key") @db.VarChar(20)
+  version                  Int      @default(1)
+  idleTimeoutMinutes       Int      @default(30) @map("idle_timeout_minutes")
+  absoluteLifetimeHours    Int      @default(12) @map("absolute_lifetime_hours")
+  activityThrottleSeconds  Int      @default(60) @map("activity_throttle_seconds")
+  sessionWarningMinutes    Int      @default(2) @map("session_warning_minutes")
+  maxConcurrentSessions    Int      @default(3) @map("max_concurrent_sessions")
+  concurrentSessionPolicy  String   @default("deny_new") @map("concurrent_session_policy") @db.VarChar(30)
+  maxFailedLoginAttempts   Int      @default(5) @map("max_failed_login_attempts")
+  lockoutDurationMinutes   Int      @default(15) @map("lockout_duration_minutes")
+  rateLimitMaxPerIp        Int      @default(30) @map("rate_limit_max_per_ip")
+  rateLimitMaxPerUser      Int      @default(10) @map("rate_limit_max_per_user")
+  rateLimitWindowMinutes   Int      @default(15) @map("rate_limit_window_minutes")
+  minPasswordLength        Int      @default(12) @map("min_password_length")
+  maxBcryptBytes           Int      @default(72) @map("max_bcrypt_bytes")
+  rejectCommonPasswords    Boolean  @default(true) @map("reject_common_passwords")
+  prohibitPasswordReuse    Boolean  @default(true) @map("prohibit_password_reuse")
+  otpLength                Int      @default(6) @map("otp_length")
+  otpValidityMinutes       Int      @default(10) @map("otp_validity_minutes")
+  maxOtpAttempts           Int      @default(5) @map("max_otp_attempts")
+  otpResendCooldownSeconds Int      @default(60) @map("otp_resend_cooldown_seconds")
+  maxOtpPerAccountPerHour  Int      @default(5) @map("max_otp_per_account_per_hour")
+  maxOtpPerIpPerHour       Int      @default(20) @map("max_otp_per_ip_per_hour")
+  updatedByUserId          String?  @map("updated_by_user_id") @db.Uuid
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  updatedBy User? @relation("SecuritySettingsUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("security_settings")
 }

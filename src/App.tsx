@@ -1,5 +1,11 @@
 import React, { useState } from 'react';
 import { FleetStoreProvider } from './services/store';
+import { AuthProvider } from './features/auth/AuthProvider';
+import { useAuth } from './features/auth/useAuth';
+import { LoginView } from './features/auth/LoginView';
+import { ChangePasswordView } from './features/auth/ChangePasswordView';
+import { ActivateAccountView } from './features/auth/ActivateAccountView';
+import { ForgotPasswordView } from './features/auth/ForgotPasswordView';
 import { Sidebar, PageId } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { DashboardView } from './features/dashboard/DashboardView';
@@ -19,6 +25,8 @@ import { PayslipView } from './features/payslips/PayslipView';
 import { TLCMIntegrationView } from './features/integrations/TLCMIntegrationView';
 import { IntegrationLogsView } from './features/integrations/IntegrationLogsView';
 import { UsersPermissionsView } from './features/settings/UsersPermissionsView';
+import { SecuritySettingsView } from './features/settings/SecuritySettingsView';
+import { ActiveSessionsView } from './features/settings/ActiveSessionsView';
 import { AuditLogView } from './features/audit/AuditLogView';
 import { SettingsView } from './features/settings/SettingsView';
 
@@ -63,6 +71,10 @@ function FleetAppContent() {
         return <IntegrationLogsView />;
       case 'users-permissions':
         return <UsersPermissionsView />;
+      case 'security-settings':
+        return <SecuritySettingsView />;
+      case 'active-sessions':
+        return <ActiveSessionsView />;
       case 'audit-logs':
         return <AuditLogView />;
       case 'settings':
@@ -103,10 +115,85 @@ function FleetAppContent() {
   );
 }
 
-export default function App() {
+function SessionWarningBanner() {
+  const { warningState, continueSession, logout } = useAuth();
+  if (!warningState.active) return null;
+
+  return (
+    <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-white border-2 border-amber-400 rounded-xl shadow-lg p-4 text-xs space-y-2.5">
+      <div className="font-bold text-amber-900">
+        Session Expiring in {warningState.secondsRemaining}s
+      </div>
+      <p className="text-gray-600">
+        {warningState.cause === 'absolute'
+          ? 'Your maximum session lifetime is ending soon. Save your work and sign in again.'
+          : 'Your session is about to expire due to inactivity.'}
+      </p>
+      <div className="flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={logout}
+          className="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50 cursor-pointer"
+        >
+          Sign Out
+        </button>
+        {warningState.cause === 'idle' && (
+          <button
+            type="button"
+            onClick={continueSession}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 cursor-pointer"
+          >
+            Continue Session
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AuthenticatedAppGate() {
+  const { status } = useAuth();
+  const [unauthView, setUnauthView] = useState<'login' | 'activate' | 'forgot'>('login');
+
+  if (status === 'initializing' || status === 'logging_out') {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-xs text-gray-500 font-sans">
+        Verifying session...
+      </div>
+    );
+  }
+
+  if (status === 'must_change_password') {
+    return <ChangePasswordView />;
+  }
+
+  if (status !== 'authenticated') {
+    if (unauthView === 'activate') {
+      return <ActivateAccountView onBackToLogin={() => setUnauthView('login')} />;
+    }
+    if (unauthView === 'forgot') {
+      return <ForgotPasswordView onBackToLogin={() => setUnauthView('login')} />;
+    }
+    return (
+      <LoginView
+        onNavigateActivate={() => setUnauthView('activate')}
+        onNavigateForgotPassword={() => setUnauthView('forgot')}
+      />
+    );
+  }
+
   return (
     <FleetStoreProvider>
       <FleetAppContent />
+      <SessionWarningBanner />
     </FleetStoreProvider>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AuthenticatedAppGate />
+    </AuthProvider>
   );
 }

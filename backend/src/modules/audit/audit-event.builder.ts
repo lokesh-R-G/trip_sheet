@@ -2,11 +2,21 @@ import { CreateAuditLogData } from './audit.repository.js';
 
 const SENSITIVE_KEYS = new Set([
   'password',
+  'passwordhash',
+  'password_hash',
+  'otp',
+  'otphash',
+  'otp_hash',
   'token',
+  'tokenhash',
+  'token_hash',
+  'sessiontoken',
+  'session_token',
   'refreshtoken',
   'jwt',
   'secret',
   'authorization',
+  'cookie',
   'apikey',
   'credential',
 ]);
