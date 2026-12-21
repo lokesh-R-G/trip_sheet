@@ -3,8 +3,11 @@ import request from 'supertest';
 import { app } from './app.js';
 import { prisma } from './shared/database/prisma.js';
 import { tlcmIntegrationService, DefaultTLCMClient } from './modules/fuel/tlcm/tlcm-integration.service.js';
+import { createTestSuperAdminAuth, makeAuthedRequest, TestAdminAuth } from './test-helpers/auth-fixture.js';
 
 describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
+  let adminAuth: TestAdminAuth;
+  const authed = makeAuthedRequest(app, () => adminAuth);
   let testVehicleId: string;
   let testVehicleReg: string;
   let testDriverId: string;
@@ -17,6 +20,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
   let deductionVersion = 1;
 
   beforeAll(async () => {
+    adminAuth = await createTestSuperAdminAuth('92');
     // Clean up test fuel data to ensure test isolation
     await prisma.tripFuelDeduction.deleteMany();
     await prisma.tripFuelAddition.deleteMany();
@@ -132,6 +136,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
   });
 
   afterAll(async () => {
+    if (adminAuth) await adminAuth.cleanup();
     await prisma.$disconnect();
   });
 
@@ -157,7 +162,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
         notes: 'En-route top-up',
       };
 
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/fuel-topups')
         .send(payload);
 
@@ -196,7 +201,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
         recordedBy: 'Admin',
       };
 
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/fuel-topups')
         .send(invalidPayload);
 
@@ -216,7 +221,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
         recordedBy: 'Admin',
       };
 
-      const resMeters = await request(app)
+      const resMeters = await authed
         .post('/api/v1/fuel-topups')
         .send(invalidMetersPayload);
 
@@ -225,7 +230,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
     });
 
     it('GET /api/v1/fuel-topups lists top-ups with pagination and filters', async () => {
-      const res = await request(app)
+      const res = await authed
         .get(`/api/v1/fuel-topups?vehicleId=${testVehicleId}`);
 
       expect(res.status).toBe(200);
@@ -241,7 +246,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
   describe('BE-12 & BE-13: Trip Fuel Records & Fuel Consumption Engine', () => {
     it('POST /api/v1/trips/:tripId/fuel records initial opening and closing tank levels', async () => {
       // Opening: 100 L, Closing: 60 L (no additions yet) -> Consumed = 40 L
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${testTripId}/fuel`)
         .send({
           openingFuelQuantity: 100,
@@ -259,7 +264,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
 
     it('POST /api/v1/trips/:tripId/fuel/additions adds multiple verified fuel additions and recalculates consumption', async () => {
       // Add first addition: 50 L from fuel top-up
-      const resAddition1 = await request(app)
+      const resAddition1 = await authed
         .post(`/api/v1/trips/${testTripId}/fuel/additions`)
         .send({
           fuelTopUpId: createdTopUpId,
@@ -274,7 +279,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
       expect(resAddition1.body.success).toBe(true);
 
       // Add second addition: 30 L bunkering
-      const resAddition2 = await request(app)
+      const resAddition2 = await authed
         .post(`/api/v1/trips/${testTripId}/fuel/additions`)
         .send({
           litres: 30,
@@ -289,7 +294,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
 
       // Check recalculated consumption:
       // Opening 100 + Additions (50 + 30 = 80) - Closing 60 = 120 L
-      const getRes = await request(app)
+      const getRes = await authed
         .get(`/api/v1/trips/${testTripId}/fuel`);
 
       expect(getRes.status).toBe(200);
@@ -302,7 +307,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
 
     it('surfaces discrepancy between manually reported and calculated consumption without silent overwrite', async () => {
       // Driver manually reported 130 L on paper trip sheet, while calculated balance is 120 L
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${testTripId}/fuel`)
         .send({
           manuallyReportedLitres: 130,
@@ -328,7 +333,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
   describe('BE-14: Mileage Calculation Engine & Tyre Attribution Gating', () => {
     it('gates tyre attribution: derived ending reading (Case 2) leaves tyre attribution blocked', async () => {
       // Setup fuel for the trip that has a Case 2 derived odometer reading
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${testTripWithDerivedOdoId}/fuel`)
         .send({
           openingFuelQuantity: 80,
@@ -370,7 +375,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
         notes: 'Standard highway cargo benchmark',
       };
 
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/benchmarks')
         .send(benchmarkPayload);
 
@@ -381,7 +386,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
     });
 
     it('GET /api/v1/benchmarks/resolve/:tripId resolves matching benchmark for the trip', async () => {
-      const res = await request(app)
+      const res = await authed
         .get(`/api/v1/benchmarks/resolve/${testTripId}`);
 
       expect(res.status).toBe(200);
@@ -402,7 +407,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
       // Allowed (with 5% tolerance): 100 * 1.05 = 105 L.
       // Actual consumed: 120 L.
       // Excess fuel: 120 - 105 = 15 L.
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/fuel-deductions/propose')
         .send({ tripId: testTripId });
 
@@ -418,7 +423,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
     });
 
     it('rejects approval when deduction is in pending_valuation status', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/fuel-deductions/${createdDeductionId}/review`)
         .set('x-actor-id', 'FleetManager')
         .send({ action: 'approve' });
@@ -429,7 +434,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
     });
 
     it('prevents duplicate proposal creation (idempotent retry returns existing proposal)', async () => {
-      const resRetry = await request(app)
+      const resRetry = await authed
         .post('/api/v1/fuel-deductions/propose')
         .send({ tripId: testTripId });
 
@@ -448,7 +453,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
         approvedBy: 'Director of Operations',
       };
 
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/fuel-policies')
         .send(policyPayload);
 
@@ -472,7 +477,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
       expect(updatedProposal.potentialDeductionAmount?.toString()).toBe('1410');
     });
 
-    it('rejects review attempt when x-actor-id is missing (authorization check)', async () => {
+    it('rejects unauthenticated review attempt with 401 (authorization check)', async () => {
       const res = await request(app)
         .post(`/api/v1/fuel-deductions/${createdDeductionId}/review`)
         .send({ action: 'approve' });
@@ -482,7 +487,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
     });
 
     it('detects concurrency conflict when expectedVersion does not match current version', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/fuel-deductions/${createdDeductionId}/review`)
         .set('x-actor-id', 'FleetManager')
         .send({
@@ -497,7 +502,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
 
     it('allows reviewer to adjust approved deduction amount with documented business justification', async () => {
       // Reviewer adjusts amount to Rs. 1000 due to highway traffic diversion
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/fuel-deductions/${createdDeductionId}/review`)
         .set('x-actor-id', 'FleetManager')
         .send({
@@ -526,7 +531,7 @@ describe('Phase 2 E2E Integration Tests (BE-11 to BE-17)', () => {
     });
 
     it('approves deduction proposal cleanly', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/fuel-deductions/${createdDeductionId}/review`)
         .set('x-actor-id', 'OperationsDirector')
         .send({

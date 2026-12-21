@@ -13,11 +13,15 @@ import {
   ChevronRight,
   Truck,
   Mail,
+  Shield,
+  KeyRound,
+  Eye,
 } from 'lucide-react';
 import { Badge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
-import { ApiError, usersApi } from '../../services/api';
+import { ApiError, rolesApi, usersApi } from '../../services/api';
 import { useFleetStore } from '../../services/store';
+import { useAuth } from '../auth/AuthProvider';
 import { UserAccount, UserAccountStatus } from '../../types';
 
 const STATUS_OPTIONS: { value: '' | UserAccountStatus; label: string }[] = [
@@ -29,7 +33,8 @@ const STATUS_OPTIONS: { value: '' | UserAccountStatus; label: string }[] = [
 ];
 
 export const UsersPermissionsView: React.FC = () => {
-  const { drivers } = useFleetStore();
+  const { drivers, vehicles } = useFleetStore();
+  const { hasPermission } = useAuth();
 
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [total, setTotal] = useState(0);
@@ -61,6 +66,27 @@ export const UsersPermissionsView: React.FC = () => {
   const [resendingUserId, setResendingUserId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
 
+  // Roles Assignment Modal
+  const [rolesTarget, setRolesTarget] = useState<UserAccount | null>(null);
+  const [availableRoles, setAvailableRoles] = useState<any[]>([]);
+  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
+  const [rolesReason, setRolesReason] = useState('');
+  const [rolesSubmitting, setRolesSubmitting] = useState(false);
+  const [rolesError, setRolesError] = useState<string | null>(null);
+
+  // Resource Scopes Assignment Modal
+  const [scopesTarget, setScopesTarget] = useState<UserAccount | null>(null);
+  const [selectedDriverIds, setSelectedDriverIds] = useState<string[]>([]);
+  const [selectedVehicleIds, setSelectedVehicleIds] = useState<string[]>([]);
+  const [scopesReason, setScopesReason] = useState('');
+  const [scopesSubmitting, setScopesSubmitting] = useState(false);
+  const [scopesError, setScopesError] = useState<string | null>(null);
+
+  // Effective Permissions Preview Modal
+  const [effectiveTarget, setEffectiveTarget] = useState<UserAccount | null>(null);
+  const [effectiveData, setEffectiveData] = useState<any | null>(null);
+  const [effectiveError, setEffectiveError] = useState<string | null>(null);
+
   const loadUsers = useCallback(async () => {
     setIsLoading(true);
     setApiError(null);
@@ -90,6 +116,105 @@ export const UsersPermissionsView: React.FC = () => {
   useEffect(() => {
     loadUsers();
   }, [loadUsers]);
+
+  const openRolesModal = async (u: UserAccount) => {
+    setRolesTarget(u);
+    setRolesReason('');
+    setRolesError(null);
+    try {
+      const [allRolesRes, userRolesRes] = await Promise.all([
+        rolesApi.list({ status: 'active', limit: 100 }),
+        usersApi.getRoles(u.id),
+      ]);
+      setAvailableRoles(allRolesRes.data || []);
+      setSelectedRoleIds((userRolesRes.activeRoles || []).map((r: any) => r.id));
+    } catch (err: any) {
+      setRolesError(err?.message || 'Failed to load roles.');
+    }
+  };
+
+  const handleSaveRoles = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rolesTarget) return;
+    if (rolesReason.trim().length < 3) {
+      setRolesError('Please provide an audit reason (at least 3 characters).');
+      return;
+    }
+    setRolesSubmitting(true);
+    setRolesError(null);
+    try {
+      await usersApi.updateRoles(rolesTarget.id, {
+        roleIds: selectedRoleIds,
+        reason: rolesReason.trim(),
+      });
+      setRolesTarget(null);
+      setActionNotice({ type: 'success', text: `Updated roles for ${rolesTarget.userCode}.` });
+    } catch (err: any) {
+      setRolesError(err?.message || 'Failed to update user roles.');
+    } finally {
+      setRolesSubmitting(false);
+    }
+  };
+
+  const openScopesModal = async (u: UserAccount) => {
+    setScopesTarget(u);
+    setScopesReason('');
+    setScopesError(null);
+    try {
+      const res = await usersApi.getResourceScopes(u.id);
+      const active = res.activeAssignments || [];
+      setSelectedDriverIds(
+        active.filter((a) => a.resourceType === 'driver').map((a) => a.resourceId)
+      );
+      setSelectedVehicleIds(
+        active.filter((a) => a.resourceType === 'vehicle').map((a) => a.resourceId)
+      );
+    } catch (err: any) {
+      setScopesError(err?.message || 'Failed to load resource scope assignments.');
+    }
+  };
+
+  const handleSaveScopes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scopesTarget) return;
+    if (scopesReason.trim().length < 3) {
+      setScopesError('Please provide an audit reason (at least 3 characters).');
+      return;
+    }
+    setScopesSubmitting(true);
+    setScopesError(null);
+    try {
+      const assignments = [
+        ...selectedDriverIds.map((id) => ({ resourceType: 'driver' as const, resourceId: id })),
+        ...selectedVehicleIds.map((id) => ({ resourceType: 'vehicle' as const, resourceId: id })),
+      ];
+      await usersApi.updateResourceScopes(scopesTarget.id, {
+        assignments,
+        reason: scopesReason.trim(),
+      });
+      setScopesTarget(null);
+      setActionNotice({
+        type: 'success',
+        text: `Updated resource scope assignments for ${scopesTarget.userCode}.`,
+      });
+    } catch (err: any) {
+      setScopesError(err?.message || 'Failed to update resource scopes.');
+    } finally {
+      setScopesSubmitting(false);
+    }
+  };
+
+  const openEffectiveModal = async (u: UserAccount) => {
+    setEffectiveTarget(u);
+    setEffectiveData(null);
+    setEffectiveError(null);
+    try {
+      const data = await usersApi.getEffectivePermissions(u.id);
+      setEffectiveData(data);
+    } catch (err: any) {
+      setEffectiveError(err?.message || 'Failed to resolve effective permissions.');
+    }
+  };
 
   const openCreateModal = () => {
     setEditingUser(null);
@@ -247,15 +372,17 @@ export const UsersPermissionsView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          disabled={isIamDisabled}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4" />
-          Create User
-        </button>
+        {hasPermission('iam.users.create') && (
+          <button
+            type="button"
+            onClick={openCreateModal}
+            disabled={isIamDisabled}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            Create User
+          </button>
+        )}
       </div>
 
       {/* Phase 3 Security Notice */}
@@ -419,16 +546,51 @@ export const UsersPermissionsView: React.FC = () => {
                     </button>
                   )}
 
+                  {hasPermission('iam.users.assign_roles') && (
+                    <button
+                      type="button"
+                      onClick={() => openRolesModal(u)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 text-[11px] font-medium cursor-pointer"
+                      title="Assign roles"
+                    >
+                      <Shield className="w-3 h-3" />
+                      Roles
+                    </button>
+                  )}
+
+                  {hasPermission('iam.users.assign_scopes') && (
+                    <button
+                      type="button"
+                      onClick={() => openScopesModal(u)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 text-[11px] font-medium cursor-pointer"
+                      title="Assign driver/vehicle scopes"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      Scopes
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => openEditModal(u)}
+                    onClick={() => openEffectiveModal(u)}
                     className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                    title="Edit user profile"
+                    title="Preview effective permissions"
                   >
-                    <Edit3 className="w-4 h-4" />
+                    <Eye className="w-4 h-4" />
                   </button>
 
-                  {!u.isBootstrapAdmin && (
+                  {hasPermission('iam.users.update') && (
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(u)}
+                      className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                      title="Edit user profile"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  {!u.isBootstrapAdmin && hasPermission('iam.users.status') && (
                     <button
                       type="button"
                       onClick={() => openStatusModal(u)}
@@ -643,6 +805,248 @@ export const UsersPermissionsView: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Assign Roles Modal */}
+      <Modal
+        isOpen={Boolean(rolesTarget)}
+        onClose={() => setRolesTarget(null)}
+        title={rolesTarget ? `Assign Roles: ${rolesTarget.fullName} (${rolesTarget.userCode})` : 'Assign Roles'}
+      >
+        <form onSubmit={handleSaveRoles} className="space-y-4 text-xs">
+          {rolesError && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg">
+              {rolesError}
+            </div>
+          )}
+          <div className="max-h-60 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-200">
+            {availableRoles.map((r) => {
+              const checked = selectedRoleIds.includes(r.id);
+              return (
+                <label
+                  key={r.id}
+                  className="flex items-start gap-2.5 p-2.5 hover:bg-gray-50 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setSelectedRoleIds((prev) =>
+                        prev.includes(r.id) ? prev.filter((id) => id !== r.id) : [...prev, r.id]
+                      )
+                    }
+                    className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <div>
+                    <div className="font-semibold text-gray-900">
+                      {r.name}{' '}
+                      <span className="font-mono text-[11px] text-gray-500">({r.code})</span>
+                    </div>
+                    {r.description && <div className="text-gray-500">{r.description}</div>}
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+          <div>
+            <label className="block font-semibold text-gray-700 mb-1">
+              Audit Reason <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={rolesReason}
+              onChange={(e) => setRolesReason(e.target.value)}
+              placeholder="Reason for role assignment change"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setRolesTarget(null)}
+              className="px-3.5 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={rolesSubmitting}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {rolesSubmitting ? 'Saving...' : 'Save Roles'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Assign Resource Scopes Modal */}
+      <Modal
+        isOpen={Boolean(scopesTarget)}
+        onClose={() => setScopesTarget(null)}
+        title={
+          scopesTarget
+            ? `Resource Scopes: ${scopesTarget.fullName} (${scopesTarget.userCode})`
+            : 'Resource Scopes'
+        }
+        maxWidth="4xl"
+      >
+        <form onSubmit={handleSaveScopes} className="space-y-4 text-xs">
+          {scopesError && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg">
+              {scopesError}
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <h4 className="font-semibold text-gray-800 mb-1.5">
+                Assigned Drivers ({selectedDriverIds.length})
+              </h4>
+              <div className="max-h-52 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
+                {drivers.map((d) => (
+                  <label
+                    key={d.id}
+                    className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-gray-50 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedDriverIds.includes(d.id)}
+                      onChange={() =>
+                        setSelectedDriverIds((prev) =>
+                          prev.includes(d.id) ? prev.filter((id) => id !== d.id) : [...prev, d.id]
+                        )
+                      }
+                      className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span className="font-mono text-[11px] text-gray-500">{d.driverNumber}</span>
+                    <span className="text-gray-800">{d.fullName}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div>
+              <h4 className="font-semibold text-gray-800 mb-1.5">
+                Assigned Vehicles ({selectedVehicleIds.length})
+              </h4>
+              <div className="max-h-52 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
+                {vehicles.map((v) => (
+                  <label
+                    key={v.id}
+                    className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-gray-50 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedVehicleIds.includes(v.id)}
+                      onChange={() =>
+                        setSelectedVehicleIds((prev) =>
+                          prev.includes(v.id) ? prev.filter((id) => id !== v.id) : [...prev, v.id]
+                        )
+                      }
+                      className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span className="font-mono text-[11px] text-gray-500">
+                      {v.registrationNumber}
+                    </span>
+                    <span className="text-gray-800">{v.makeModel}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div>
+            <label className="block font-semibold text-gray-700 mb-1">
+              Audit Reason <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={scopesReason}
+              onChange={(e) => setScopesReason(e.target.value)}
+              placeholder="Reason for resource scope assignment change"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setScopesTarget(null)}
+              className="px-3.5 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={scopesSubmitting}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {scopesSubmitting ? 'Saving...' : 'Save Resource Scopes'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Effective Permissions Preview Modal */}
+      <Modal
+        isOpen={Boolean(effectiveTarget)}
+        onClose={() => setEffectiveTarget(null)}
+        title={
+          effectiveTarget
+            ? `Effective Permissions: ${effectiveTarget.fullName} (${effectiveTarget.userCode})`
+            : 'Effective Permissions'
+        }
+        maxWidth="4xl"
+      >
+        <div className="space-y-3 text-xs">
+          {effectiveError && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg">
+              {effectiveError}
+            </div>
+          )}
+          {!effectiveData && !effectiveError && (
+            <div className="py-6 text-center text-gray-500">Resolving effective access...</div>
+          )}
+          {effectiveData && (
+            <>
+              <div className="flex flex-wrap gap-1.5 items-center">
+                <span className="font-semibold text-gray-700">Active Roles:</span>
+                {(effectiveData.roles || []).length === 0 ? (
+                  <span className="text-gray-400">None</span>
+                ) : (
+                  effectiveData.roles.map((r: any) => (
+                    <Badge key={r.id} status="active" label={`${r.name} (${r.code})`} />
+                  ))
+                )}
+              </div>
+              <div className="text-gray-600">
+                Assigned Drivers: <strong>{effectiveData.assignedDriverIds?.length || 0}</strong> •
+                Assigned Vehicles: <strong>{effectiveData.assignedVehicleIds?.length || 0}</strong>
+              </div>
+              <div className="max-h-72 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
+                {Object.entries(effectiveData.permissions || {}).length === 0 ? (
+                  <div className="p-4 text-center text-gray-400">No effective permissions.</div>
+                ) : (
+                  Object.entries(effectiveData.permissions as Record<string, string[]>)
+                    .sort(([a], [b]) => a.localeCompare(b))
+                    .map(([perm, sc]) => (
+                      <div key={perm} className="px-3 py-2 flex items-center justify-between">
+                        <span className="font-mono text-gray-800">{perm}</span>
+                        <div className="flex gap-1">
+                          {sc.map((s) => (
+                            <span
+                              key={s}
+                              className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold"
+                            >
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </Modal>
     </div>
   );

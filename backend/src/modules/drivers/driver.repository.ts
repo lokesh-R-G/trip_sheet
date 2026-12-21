@@ -7,6 +7,7 @@ export interface DriverFilters {
   search?: string;
   page?: number;
   limit?: number;
+  scopeWhere?: Prisma.DriverWhereInput;
 }
 
 export class DriverRepository {
@@ -76,20 +77,25 @@ export class DriverRepository {
     const limit = Math.min(100, Math.max(1, filters.limit || 25));
     const skip = (page - 1) * limit;
 
-    const where: Prisma.DriverWhereInput = {};
+    const baseWhere: Prisma.DriverWhereInput = {};
     if (filters.status) {
-      where.status = filters.status;
+      baseWhere.status = filters.status;
     }
 
     if (filters.search) {
       const q = filters.search;
-      where.OR = [
+      baseWhere.OR = [
         { driverNumber: { contains: q, mode: 'insensitive' } },
         { fullName: { contains: q, mode: 'insensitive' } },
         { phone: { contains: q, mode: 'insensitive' } },
         { licenseNumber: { contains: q, mode: 'insensitive' } },
       ];
     }
+
+    const where: Prisma.DriverWhereInput =
+      filters.scopeWhere && Object.keys(filters.scopeWhere).length > 0
+        ? { AND: [baseWhere, filters.scopeWhere] }
+        : baseWhere;
 
     try {
       const [drivers, total] = await Promise.all([

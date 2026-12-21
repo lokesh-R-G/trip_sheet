@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useFleetStore } from '../../services/store';
+import { useAuth } from '../auth/AuthProvider';
 import { Driver } from '../../types';
 import { DataTable, Column } from '../../components/common/DataTable';
 import { Badge } from '../../components/common/Badge';
@@ -20,6 +21,7 @@ import {
 
 export const DriverListView: React.FC = () => {
   const { drivers, updateDriver } = useFleetStore();
+  const { hasPermission } = useAuth();
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [selectedDriver, setSelectedDriver] = useState<Driver | null>(null);
@@ -153,13 +155,15 @@ export const DriverListView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setIsCreateModalOpen(true)}
-          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Add New Driver</span>
-        </button>
+        {hasPermission('drivers.create') && (
+          <button
+            onClick={() => setIsCreateModalOpen(true)}
+            className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Add New Driver</span>
+          </button>
+        )}
       </div>
 
       {/* Data Table */}

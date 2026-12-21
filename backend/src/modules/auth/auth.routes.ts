@@ -13,7 +13,7 @@ import {
   resetPasswordCompleteSchema,
 } from './auth.dto.js';
 import { authController } from './auth.controller.js';
-import { parseCookies, requireAuth, requireCsrf } from './auth.middleware.js';
+import { parseCookies, requireAuth, requireCsrf, requirePasswordChanged } from './auth.middleware.js';
 
 async function optionalAuthForLogout(
   req: Request,
@@ -124,6 +124,13 @@ router.post(
   requireAuth({ touchActivity: false }),
   requireCsrf,
   authController.revokeOtherSessions
+);
+
+router.get(
+  '/permissions',
+  requireAuth({ touchActivity: false }),
+  requirePasswordChanged,
+  authController.myPermissions
 );
 
 export const authRouter = router;

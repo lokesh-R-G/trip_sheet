@@ -7,6 +7,7 @@ import { sessionService } from '../sessions/session.service.js';
 import { loginRateLimiter } from '../auth/rate-limit.service.js';
 import { securityPolicyResolver } from './security-policy.resolver.js';
 import { seedSecuritySettings } from '../../../../scripts/seed-security-settings.js';
+import { seedRbacFoundation } from '../../../../scripts/seed-rbac.js';
 
 function extractCookie(res: request.Response, name: string): string {
   const headers: string[] = Array.isArray(res.headers['set-cookie'])
@@ -59,6 +60,12 @@ describe('Phase 4: Database-Driven Security Settings & Advanced Session Manageme
     adminId = admin.id;
     createdUserIds.push(adminId);
 
+    await seedRbacFoundation(prisma);
+    const superRole = await prisma.role.findUniqueOrThrow({ where: { code: 'SUPER_ADMIN' } });
+    await prisma.userRole.create({
+      data: { userId: adminId, roleId: superRole.id, isActive: true, reason: 'Test fixture' },
+    });
+
     const std = await prisma.user.create({
       data: {
         userCode: stdCode,
@@ -105,6 +112,7 @@ describe('Phase 4: Database-Driven Security Settings & Advanced Session Manageme
     }
 
     if (createdUserIds.length > 0) {
+      await prisma.userRole.deleteMany({ where: { userId: { in: createdUserIds } } });
       await prisma.userSession.deleteMany({ where: { userId: { in: createdUserIds } } });
       await prisma.auditLog.deleteMany({ where: { entityId: { in: createdUserIds } } });
       await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });

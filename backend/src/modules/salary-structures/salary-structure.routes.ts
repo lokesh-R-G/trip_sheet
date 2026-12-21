@@ -4,12 +4,15 @@ import { validate } from '../../shared/validation/validate.middleware.js';
 import { CreateSalaryStructureSchema, AssignSalaryStructureSchema } from './salary-structure.dto.js';
 import { z } from 'zod';
 import { zUuid } from '../../shared/validation/custom-types.js';
+import { requireAuth, requireCsrf, requirePasswordChanged } from '../auth/auth.middleware.js';
+import { requirePermission } from '../authorization/authorization.middleware.js';
 
 export const salaryStructureRouter = Router();
+salaryStructureRouter.use(requireAuth(), requirePasswordChanged);
 
 const idParamSchema = z.object({ id: zUuid });
 
-salaryStructureRouter.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+salaryStructureRouter.get('/', requirePermission('salary_structures.read'), async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const list = await salaryStructureService.listStructures();
     res.status(200).json({ success: true, data: list });
@@ -20,6 +23,8 @@ salaryStructureRouter.get('/', async (_req: Request, res: Response, next: NextFu
 
 salaryStructureRouter.post(
   '/',
+  requireCsrf,
+  requirePermission('salary_structures.manage'),
   validate({ body: CreateSalaryStructureSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -33,6 +38,8 @@ salaryStructureRouter.post(
 
 salaryStructureRouter.post(
   '/assign',
+  requireCsrf,
+  requirePermission('salary_structures.assign'),
   validate({ body: AssignSalaryStructureSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -46,6 +53,7 @@ salaryStructureRouter.post(
 
 salaryStructureRouter.get(
   '/:id',
+  requirePermission('salary_structures.read'),
   validate({ params: idParamSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {

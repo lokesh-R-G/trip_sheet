@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useFleetStore } from '../../services/store';
+import { useAuth } from '../auth/AuthProvider';
 import { Trip } from '../../types';
 import { DataTable, Column } from '../../components/common/DataTable';
 import { Badge } from '../../components/common/Badge';
@@ -20,6 +21,7 @@ import {
 
 export const TripListView: React.FC = () => {
   const { trips, drivers, vehicles } = useFleetStore();
+  const { hasPermission } = useAuth();
 
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
@@ -205,13 +207,15 @@ export const TripListView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setIsWizardOpen(true)}
-          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Create Trip Sheet</span>
-        </button>
+        {hasPermission('trips.create') && (
+          <button
+            onClick={() => setIsWizardOpen(true)}
+            className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Trip Sheet</span>
+          </button>
+        )}
       </div>
 
       {/* Filter toolbar */}

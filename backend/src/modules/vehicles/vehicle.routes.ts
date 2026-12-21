@@ -3,9 +3,13 @@ import { prisma } from '../../shared/database/prisma.js';
 import { externalVehicleRepository } from './external-vehicle.repository.js';
 import { z } from 'zod';
 import { zUuid } from '../../shared/validation/custom-types.js';
-import { NotFoundError, AppError } from '../../shared/errors/index.js';
+import { NotFoundError, AppError, ForbiddenError } from '../../shared/errors/index.js';
+import { requireAuth, requirePasswordChanged } from '../auth/auth.middleware.js';
+import { requirePermission } from '../authorization/authorization.middleware.js';
+import { authorizationService } from '../authorization/authorization.service.js';
 
 export const vehicleRouter = Router();
+vehicleRouter.use(requireAuth(), requirePasswordChanged);
 
 const vehicleIdParamSchema = z.object({
   id: zUuid,
@@ -16,7 +20,7 @@ const vehicleIdParamSchema = z.object({
  * Fetches vehicle list directly from the external authoritative database,
  * synchronizing metadata with the local vehicle reference table.
  */
-vehicleRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
+vehicleRouter.get('/', requirePermission('vehicles.read'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { status, search } = req.query as any;
 
@@ -73,11 +77,15 @@ vehicleRouter.get('/', async (req: Request, res: Response, next: NextFunction) =
       });
     }
 
+    const scopedVehicles = responseVehicles.filter((v) =>
+      authorizationService.canAccessVehicleRecord(req.authz!, 'vehicles.read', v.id)
+    );
+
     res.status(200).json({
       success: true,
-      data: responseVehicles,
+      data: scopedVehicles,
       meta: {
-        total: responseVehicles.length,
+        total: scopedVehicles.length,
         source: 'tlcm_database',
         authoritativeCount: externalVehicles.length,
       },
@@ -91,9 +99,12 @@ vehicleRouter.get('/', async (req: Request, res: Response, next: NextFunction) =
  * GET /api/v1/vehicles/:id/latest-odometer
  * Returns the latest valid authoritative odometer reading from the external vehicle database.
  */
-vehicleRouter.get('/:id/latest-odometer', async (req: Request, res: Response, next: NextFunction) => {
+vehicleRouter.get('/:id/latest-odometer', requirePermission('vehicles.read'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = vehicleIdParamSchema.parse(req.params);
+    if (!authorizationService.canAccessVehicleRecord(req.authz!, 'vehicles.read', id)) {
+      throw new ForbiddenError('You do not have access to this vehicle.');
+    }
 
     // Find local vehicle to obtain tlcmVehicleId or registrationNumber
     const localVeh = await prisma.vehicle.findUnique({ where: { id } });
@@ -122,9 +133,12 @@ vehicleRouter.get('/:id/latest-odometer', async (req: Request, res: Response, ne
  * GET /api/v1/vehicles/:id
  * Fetches vehicle details by ID with authoritative latest odometer reading.
  */
-vehicleRouter.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
+vehicleRouter.get('/:id', requirePermission('vehicles.read'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = vehicleIdParamSchema.parse(req.params);
+    if (!authorizationService.canAccessVehicleRecord(req.authz!, 'vehicles.read', id)) {
+      throw new ForbiddenError('You do not have access to this vehicle.');
+    }
     const vehicle = await prisma.vehicle.findUnique({
       where: { id },
       include: {
@@ -177,7 +191,7 @@ vehicleRouter.get('/:id', async (req: Request, res: Response, next: NextFunction
  * GET /api/v1/vehicles/diagnostics/identity
  * Development diagnostic identifying the connected database runtime identities.
  */
-vehicleRouter.get('/diagnostics/identity', async (_req: Request, res: Response, next: NextFunction) => {
+vehicleRouter.get('/diagnostics/identity', requirePermission('integrations.read'), async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const tripDbRes = await prisma.$queryRawUnsafe<any[]>(
       'SELECT current_database(), current_schema(), inet_server_port();'

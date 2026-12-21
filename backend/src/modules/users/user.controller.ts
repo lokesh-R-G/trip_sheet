@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { userService, UserService } from './user.service.js';
+import { userAuthorizationService } from './user-authorization.service.js';
+import { authorizationService } from '../authorization/authorization.service.js';
 import { ListUsersQueryDTO } from './user.dto.js';
 
 export class UserController {
@@ -86,6 +88,65 @@ export class UserController {
         success: true,
         data: user,
       });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  public getUserRoles = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const result = await userAuthorizationService.getUserRoles(req.params.id);
+      res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  public setUserRoles = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const ip = req.ip || req.socket.remoteAddress;
+      const result = await userAuthorizationService.setUserRoles(
+        req.params.id,
+        req.body.roleIds,
+        req.body.reason,
+        req.authz!,
+        ip
+      );
+      res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  public getUserResourceScopes = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const result = await userAuthorizationService.getUserResourceScopes(req.params.id);
+      res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  public setUserResourceScopes = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const ip = req.ip || req.socket.remoteAddress;
+      const result = await userAuthorizationService.setUserResourceScopes(
+        req.params.id,
+        req.body.assignments,
+        req.body.reason,
+        req.authz!,
+        ip
+      );
+      res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  public getUserEffectivePermissions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const ctx = await authorizationService.resolveForUser(req.params.id);
+      res.status(200).json({ success: true, data: ctx });
     } catch (err) {
       next(err);
     }

@@ -9,6 +9,7 @@ export interface TripQueryFilters {
   search?: string;
   page?: number;
   limit?: number;
+  scopeWhere?: Prisma.TripWhereInput;
 }
 
 export type TripWithRelations = Trip & {
@@ -79,19 +80,24 @@ export class TripRepository {
     const limit = Math.min(100, Math.max(1, filters.limit || 25));
     const skip = (page - 1) * limit;
 
-    const where: Prisma.TripWhereInput = {};
-    if (filters.status) where.status = filters.status;
-    if (filters.driverId) where.driverId = filters.driverId;
-    if (filters.vehicleId) where.vehicleId = filters.vehicleId;
+    const baseWhere: Prisma.TripWhereInput = {};
+    if (filters.status) baseWhere.status = filters.status;
+    if (filters.driverId) baseWhere.driverId = filters.driverId;
+    if (filters.vehicleId) baseWhere.vehicleId = filters.vehicleId;
     if (filters.search) {
       const q = filters.search;
-      where.OR = [
+      baseWhere.OR = [
         { tripNumber: { contains: q, mode: 'insensitive' } },
         { startingLocation: { contains: q, mode: 'insensitive' } },
         { finalDestination: { contains: q, mode: 'insensitive' } },
         { purpose: { contains: q, mode: 'insensitive' } },
       ];
     }
+
+    const where: Prisma.TripWhereInput =
+      filters.scopeWhere && Object.keys(filters.scopeWhere).length > 0
+        ? { AND: [baseWhere, filters.scopeWhere] }
+        : baseWhere;
 
     try {
       const [trips, total] = await Promise.all([

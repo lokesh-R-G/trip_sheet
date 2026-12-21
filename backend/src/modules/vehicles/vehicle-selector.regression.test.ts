@@ -3,9 +3,18 @@ import request from 'supertest';
 import { app } from '../../app.js';
 import { prisma } from '../../shared/database/prisma.js';
 import { ExternalVehicleDatabase } from './external-vehicle.db.js';
+import { createTestSuperAdminAuth, makeAuthedRequest, TestAdminAuth } from '../../test-helpers/auth-fixture.js';
 
 describe('Regression Tests: Vehicle Selector & Authoritative TLCM Database Ownership', () => {
+  let adminAuth: TestAdminAuth;
+  const authed = makeAuthedRequest(app, () => adminAuth);
+
+  beforeAll(async () => {
+    adminAuth = await createTestSuperAdminAuth('88');
+  });
+
   afterAll(async () => {
+    if (adminAuth) await adminAuth.cleanup();
     await ExternalVehicleDatabase.disconnect();
     await prisma.$disconnect();
   });
@@ -19,7 +28,7 @@ describe('Regression Tests: Vehicle Selector & Authoritative TLCM Database Owner
     console.log(`TLCM DB vehicle count: ${tlcmVehicles.length}, Local Trip DB count: ${localCount}`);
 
     // 2. Query the vehicle API endpoint used by the frontend
-    const res = await request(app).get('/api/v1/vehicles');
+    const res = await authed.get('/api/v1/vehicles');
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.meta.source).toBe('tlcm_database');
@@ -58,7 +67,7 @@ describe('Regression Tests: Vehicle Selector & Authoritative TLCM Database Owner
     });
 
     try {
-      const res = await request(app).get('/api/v1/vehicles');
+      const res = await authed.get('/api/v1/vehicles');
       expect(res.status).toBe(200);
 
       const found = res.body.data.find(
@@ -79,7 +88,7 @@ describe('Regression Tests: Vehicle Selector & Authoritative TLCM Database Owner
 
     const target = tlcmVehicles[0];
 
-    const res = await request(app).get('/api/v1/vehicles');
+    const res = await authed.get('/api/v1/vehicles');
     expect(res.status).toBe(200);
 
     const found = res.body.data.find((v: any) => v.tlcmVehicleId === target.id);
@@ -108,7 +117,7 @@ describe('Regression Tests: Vehicle Selector & Authoritative TLCM Database Owner
         data: { latestOdometer: 9999999 },
       });
 
-      const res = await request(app).get('/api/v1/vehicles');
+      const res = await authed.get('/api/v1/vehicles');
       expect(res.status).toBe(200);
 
       const found = res.body.data.find((v: any) => v.tlcmVehicleId === target.id);
@@ -130,14 +139,14 @@ describe('Regression Tests: Vehicle Selector & Authoritative TLCM Database Owner
     expect(driver).toBeDefined();
 
     // Fetch vehicles from authoritative API endpoint
-    const vehRes = await request(app).get('/api/v1/vehicles');
+    const vehRes = await authed.get('/api/v1/vehicles');
     expect(vehRes.body.data.length).toBeGreaterThan(0);
     const selected = vehRes.body.data[0];
 
     const startOdo = Math.round(selected.latestOdometer || 100000);
     const endOdo = startOdo + 20;
 
-    const tripRes = await request(app)
+    const tripRes = await authed
       .post('/api/v1/trips')
       .send({
         driverId: driver!.id,
@@ -169,7 +178,7 @@ describe('Regression Tests: Vehicle Selector & Authoritative TLCM Database Owner
   });
 
   it('6. Diagnostics endpoint /api/v1/vehicles/diagnostics/identity returns distinct database identities', async () => {
-    const res = await request(app).get('/api/v1/vehicles/diagnostics/identity');
+    const res = await authed.get('/api/v1/vehicles/diagnostics/identity');
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.primaryDatabase.database).toBe('trip');

@@ -8,6 +8,7 @@ import { AuditEventBuilder } from '../audit/audit-event.builder.js';
 import { emailRepository } from '../email/email.repository.js';
 import { emailService } from '../email/email.service.js';
 import { otpService } from '../otp/otp.service.js';
+import { authorizationService } from '../authorization/authorization.service.js';
 import {
   ChangeUserStatusDTO,
   CreateUserDTO,
@@ -298,6 +299,8 @@ export class UserService {
           .build(),
       shouldRevokeSessions
     );
+
+    authorizationService.invalidateUser(id);
 
     return toSafeUserDTO(updated);
   }

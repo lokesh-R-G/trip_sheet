@@ -2,8 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { app } from './app.js';
 import { prisma } from './shared/database/prisma.js';
+import { createTestSuperAdminAuth, makeAuthedRequest, TestAdminAuth } from './test-helpers/auth-fixture.js';
 
 describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Settlement, Bata)', () => {
+  let adminAuth: TestAdminAuth;
+  const authed = makeAuthedRequest(app, () => adminAuth);
   let testDriverId: string;
   let testVehicleId: string;
   let tripAId: string;
@@ -27,6 +30,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
   let testFuelTopUpId: string;
 
   beforeAll(async () => {
+    adminAuth = await createTestSuperAdminAuth('93');
     // 1. Create dedicated vehicle
     const vehReg = 'TN-P3-' + Date.now().toString().slice(-6);
     const vehicle = await prisma.vehicle.create({
@@ -125,6 +129,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
   });
 
   afterAll(async () => {
+    if (adminAuth) await adminAuth.cleanup();
     // Clean up created records cleanly
     if (testDriverId) {
       await prisma.tripSettlementRecord.deleteMany({
@@ -159,7 +164,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
   describe('BE-18: Advance Transaction Ledger', () => {
     it('creates multiple advance transactions for a driver before trip assignment', async () => {
       // 1. Primary Trip Cash Advance: ₹10,000
-      const adv1 = await request(app)
+      const adv1 = await authed
         .post('/api/v1/advances')
         .set('x-actor-id', 'CashierRaj')
         .send({
@@ -181,7 +186,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       advance1Id = adv1.body.data.id;
 
       // 2. Fuel Advance: ₹5,000 (disbursed in cash)
-      const adv2 = await request(app)
+      const adv2 = await authed
         .post('/api/v1/advances')
         .set('x-actor-id', 'CashierRaj')
         .send({
@@ -201,7 +206,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       advance2Id = adv2.body.data.id;
 
       // 3. Toll Advance: ₹2,000 (FASTag card top-up disbursed)
-      const adv3 = await request(app)
+      const adv3 = await authed
         .post('/api/v1/advances')
         .set('x-actor-id', 'CashierRaj')
         .send({
@@ -222,7 +227,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     });
 
     it('enforces unique reference numbers across transactions', async () => {
-      const duplicateRes = await request(app)
+      const duplicateRes = await authed
         .post('/api/v1/advances')
         .send({
           driverId: testDriverId,
@@ -233,7 +238,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
         });
       expect(duplicateRes.status).toBe(201);
 
-      const retryRes = await request(app)
+      const retryRes = await authed
         .post('/api/v1/advances')
         .send({
           driverId: testDriverId,
@@ -248,7 +253,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('calculates driver summary correctly across multiple debit transactions', async () => {
       // Driver has 10,000 + 5,000 + 2,000 + 1,000 = 18,000 debits
-      const summaryRes = await request(app).get(`/api/v1/advances/driver/${testDriverId}/summary`);
+      const summaryRes = await authed.get(`/api/v1/advances/driver/${testDriverId}/summary`);
       expect(summaryRes.status).toBe(200);
       expect(summaryRes.body.success).toBe(true);
       expect(summaryRes.body.data.totalDebits).toBe('18000');
@@ -259,7 +264,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('reverses an advance transaction and updates ledger & unallocated balance', async () => {
       // Reverse the toll advance of ₹2,000
-      const revRes = await request(app)
+      const revRes = await authed
         .post('/api/v1/advances')
         .set('x-actor-id', 'FinanceAudit')
         .send({
@@ -277,18 +282,18 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       reversalAdvanceId = revRes.body.data.id;
 
       // Verify original transaction is now status = 'reversed'
-      const originalAdv = await request(app).get(`/api/v1/advances/${advance3Id}`);
+      const originalAdv = await authed.get(`/api/v1/advances/${advance3Id}`);
       expect(originalAdv.body.data.status).toBe('reversed');
 
       // Verify driver summary: totalDebits = 18,000, totalCredits = 2,000, netOutstanding = 16,000
       // Available unallocated excludes the reversed transaction: 10,000 + 5,000 + 1,000 = 16,000
-      const updatedSummary = await request(app).get(`/api/v1/advances/driver/${testDriverId}/summary`);
+      const updatedSummary = await authed.get(`/api/v1/advances/driver/${testDriverId}/summary`);
       expect(updatedSummary.body.data.netOutstandingBalance).toBe('16000');
       expect(updatedSummary.body.data.availableUnallocatedBalance).toBe('16000');
     });
 
     it('rejects duplicate reversal attempt on an already reversed transaction', async () => {
-      const secondRev = await request(app)
+      const secondRev = await authed
         .post('/api/v1/advances')
         .set('x-actor-id', 'FinanceAudit')
         .send({
@@ -314,7 +319,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     it('performs partial advance allocation to a trip', async () => {
       // Driver has available: Adv1 (10,000), Adv2 (5,000), AdvDuplicate (1,000). Total: 16,000.
       // Allocate 6,000 to Trip A. FIFO takes 6,000 from Adv 1 (oldest).
-      const allocRes = await request(app)
+      const allocRes = await authed
         .post(`/api/v1/advances/trips/${tripAId}/allocate`)
         .set('x-actor-id', 'TripPlanner')
         .send({ amount: 6000 });
@@ -327,7 +332,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       allocation1Id = allocRes.body.data[0].id;
 
       // Check driver summary: 6,000 allocated, 10,000 unallocated remaining
-      const summary = await request(app).get(`/api/v1/advances/driver/${testDriverId}/summary`);
+      const summary = await authed.get(`/api/v1/advances/driver/${testDriverId}/summary`);
       expect(summary.body.data.totalAllocatedToTrips).toBe('6000');
       expect(summary.body.data.availableUnallocatedBalance).toBe('10000');
     });
@@ -336,7 +341,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       // Remaining on Adv 1: 4,000. Available on Adv 2: 5,000.
       // Request 7,000 for Trip B.
       // FIFO policy allocates: 4,000 from Adv 1 (fully exhausts Adv 1) + 3,000 from Adv 2.
-      const allocRes = await request(app)
+      const allocRes = await authed
         .post(`/api/v1/advances/trips/${tripBId}/allocate`)
         .set('x-actor-id', 'TripPlanner')
         .send({ amount: 7000 });
@@ -355,14 +360,14 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       allocation2TripBId = allocFromAdv2.id;
 
       // Total allocated: 6,000 + 7,000 = 13,000. Available unallocated: 3,000.
-      const summary = await request(app).get(`/api/v1/advances/driver/${testDriverId}/summary`);
+      const summary = await authed.get(`/api/v1/advances/driver/${testDriverId}/summary`);
       expect(summary.body.data.totalAllocatedToTrips).toBe('13000');
       expect(summary.body.data.availableUnallocatedBalance).toBe('3000');
     });
 
     it('rejects advance allocation when requested amount exceeds available unallocated balance', async () => {
       // Driver only has 3,000 unallocated. Requesting 5,000 must fail.
-      const overAllocRes = await request(app)
+      const overAllocRes = await authed
         .post(`/api/v1/advances/trips/${tripAId}/allocate`)
         .set('x-actor-id', 'TripPlanner')
         .send({ amount: 5000 });
@@ -374,7 +379,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('releases an advance allocation and restores available unallocated balance', async () => {
       // Release the 3,000 allocation from Trip B
-      const releaseRes = await request(app)
+      const releaseRes = await authed
         .post(`/api/v1/advances/allocations/${allocation2TripBId}/release`)
         .set('x-actor-id', 'OperationsManager')
         .send({ reason: 'Trip route shortened, advance returned to pool' });
@@ -385,7 +390,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       expect(releaseRes.body.data.releaseReason).toBe('Trip route shortened, advance returned to pool');
 
       // Total allocated decreases from 13,000 to 10,000; unallocated increases from 3,000 to 6,000
-      const summary = await request(app).get(`/api/v1/advances/driver/${testDriverId}/summary`);
+      const summary = await authed.get(`/api/v1/advances/driver/${testDriverId}/summary`);
       expect(summary.body.data.totalAllocatedToTrips).toBe('10000');
       expect(summary.body.data.availableUnallocatedBalance).toBe('6000');
     });
@@ -397,14 +402,14 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
   describe('BE-20: Expense Recording & Review Workflow', () => {
     beforeAll(async () => {
       // Allocate ₹5,000 advance to Trip C for expense and settlement tests
-      await request(app)
+      await authed
         .post(`/api/v1/advances/trips/${tripCId}/allocate`)
         .send({ amount: 5000 });
     });
 
     it('submits expenses across multiple categories', async () => {
       // 1. Toll expense: ₹1,200
-      const tollRes = await request(app)
+      const tollRes = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripCId,
@@ -425,7 +430,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       tollExpenseId = tollRes.body.data.id;
 
       // 2. Parking expense: ₹300
-      const parkingRes = await request(app)
+      const parkingRes = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripCId,
@@ -443,7 +448,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       parkingExpenseId = parkingRes.body.data.id;
 
       // 3. Refreshments expense: ₹500
-      const refRes = await request(app)
+      const refRes = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripCId,
@@ -461,7 +466,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       refreshmentsExpenseId = refRes.body.data.id;
 
       // 4. Minor Repair expense: ₹2,000
-      const repRes = await request(app)
+      const repRes = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripCId,
@@ -481,7 +486,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     });
 
     it('prevents double-counting by detecting duplicate receipt references within same trip', async () => {
-      const dupReceipt = await request(app)
+      const dupReceipt = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripCId,
@@ -519,7 +524,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       testFuelTopUpId = topUp.id;
 
       // 1. Submit expense linked to fuel top-up
-      const fuelExp = await request(app)
+      const fuelExp = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripCId,
@@ -537,7 +542,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       fuelTopUpExpenseId = fuelExp.body.data.id;
 
       // 2. Attempt to claim the same fuelTopUpId in a second expense
-      const dupFuelExp = await request(app)
+      const dupFuelExp = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripCId,
@@ -557,7 +562,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('executes full review workflow: approve, adjust, reject, and return_for_correction', async () => {
       // 1. Approve Tolls (full amount ₹1,200)
-      const approveRes = await request(app)
+      const approveRes = await authed
         .post(`/api/v1/expenses/${tollExpenseId}/review`)
         .set('x-actor-id', 'SupervisorAnand')
         .send({
@@ -570,7 +575,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       expect(approveRes.body.data.approvedAmount).toBe('1200');
 
       // 2. Adjust Parking: reduce from ₹300 to ₹250
-      const adjustRes = await request(app)
+      const adjustRes = await authed
         .post(`/api/v1/expenses/${parkingExpenseId}/review`)
         .set('x-actor-id', 'SupervisorAnand')
         .send({
@@ -585,7 +590,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       expect(adjustRes.body.data.amount).toBe('250');
 
       // 3. Reject Repairs: unapproved workshop
-      const rejectRes = await request(app)
+      const rejectRes = await authed
         .post(`/api/v1/expenses/${repairExpenseId}/review`)
         .set('x-actor-id', 'FleetManagerBala')
         .send({
@@ -598,7 +603,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       expect(rejectRes.body.data.rejectionReason).toContain('without prior depot maintenance authorization');
 
       // 4. Return Refreshments for correction: missing voucher
-      const returnRes = await request(app)
+      const returnRes = await authed
         .post(`/api/v1/expenses/${refreshmentsExpenseId}/review`)
         .set('x-actor-id', 'SupervisorAnand')
         .send({
@@ -617,7 +622,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       // Refreshments (returned_for_correction) is EXCLUDED.
       // Repair (rejected) is EXCLUDED.
       // FuelTopUp (isSettlementEligible: false) is EXCLUDED.
-      const calcRes = await request(app).get(`/api/v1/settlements/trip/${tripCId}`);
+      const calcRes = await authed.get(`/api/v1/settlements/trip/${tripCId}`);
       expect(calcRes.status).toBe(200);
       expect(calcRes.body.success).toBe(true);
 
@@ -638,7 +643,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
   describe('BE-21: Trip Settlement Engine & Finalization Workflow', () => {
     it('prevents settlement finalization when expenses are in unreviewed or returned_for_correction status', async () => {
       // Refreshments is still in 'returned_for_correction' status
-      const finalizeRes = await request(app)
+      const finalizeRes = await authed
         .post(`/api/v1/settlements/trip/${tripCId}/finalize`)
         .set('x-actor-id', 'AuditorPriya')
         .send({});
@@ -649,7 +654,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     });
 
     it('rejects finalization and reopening when authorized reviewer header is missing', async () => {
-      const noAuthRes = await request(app)
+      const noAuthRes = await authed
         .post(`/api/v1/settlements/trip/${tripCId}/finalize`)
         .send({});
 
@@ -659,14 +664,14 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('resolves pending expense and calculates positive balance settlement (driver owes recovery)', async () => {
       // Resolve the refreshments expense by approving ₹500
-      await request(app)
+      await authed
         .post(`/api/v1/expenses/${refreshmentsExpenseId}/review`)
         .set('x-actor-id', 'SupervisorAnand')
         .send({ action: 'approve' });
 
       // Live settlement now has approved expenses: 1,200 + 250 + 500 = 1,950.
       // Net Balance = 5,000 - 1,950 = +3,050.
-      const calcRes = await request(app).get(`/api/v1/settlements/trip/${tripCId}`);
+      const calcRes = await authed.get(`/api/v1/settlements/trip/${tripCId}`);
       expect(calcRes.body.data.totalApprovedExpenses).toBe('1950');
       expect(calcRes.body.data.netBalance).toBe('3050');
       expect(calcRes.body.data.driverRecoveryDue).toBe('3050');
@@ -675,7 +680,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('records driver cash return for trip and reduces outstanding recovery due', async () => {
       // Driver returns ₹3,050 cash to cashier
-      const returnRes = await request(app)
+      const returnRes = await authed
         .post(`/api/v1/settlements/trip/${tripCId}/return`)
         .set('x-actor-id', 'CashierRaj')
         .send({
@@ -690,7 +695,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       expect(returnRes.body.success).toBe(true);
 
       // Now Net Balance = 5,000 - 1,950 (expenses) - 3,050 (returns) = 0.
-      const calcAfterReturn = await request(app).get(`/api/v1/settlements/trip/${tripCId}`);
+      const calcAfterReturn = await authed.get(`/api/v1/settlements/trip/${tripCId}`);
       expect(calcAfterReturn.body.data.totalCashReturns).toBe('3050');
       expect(calcAfterReturn.body.data.netBalance).toBe('0');
       expect(calcAfterReturn.body.data.driverRecoveryDue).toBe('0');
@@ -699,12 +704,12 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('verifies negative balance preservation (expenses > advances) where company owes driver reimbursement', async () => {
       // Allocate small advance of ₹1,000 to Trip D
-      await request(app)
+      await authed
         .post(`/api/v1/advances/trips/${tripDId}/allocate`)
         .send({ amount: 1000 });
 
       // Driver incurs approved eligible expense of ₹3,500
-      const expRes = await request(app)
+      const expRes = await authed
         .post('/api/v1/expenses')
         .send({
           tripId: tripDId,
@@ -717,7 +722,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
           isSettlementEligible: true,
         });
 
-      await request(app)
+      await authed
         .post(`/api/v1/expenses/${expRes.body.data.id}/review`)
         .set('x-actor-id', 'SupervisorAnand')
         .send({ action: 'approve' });
@@ -727,7 +732,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
       // Net Balance = 1,000 - 3,500 = -2,500.
       // Reimbursement Due = 2,500. Recovery Due = 0.
       // Net balance is strictly preserved as a negative decimal, NOT clamped to zero!
-      const calcRes = await request(app).get(`/api/v1/settlements/trip/${tripDId}`);
+      const calcRes = await authed.get(`/api/v1/settlements/trip/${tripDId}`);
       expect(calcRes.status).toBe(200);
       expect(calcRes.body.data.totalAdvancesAllocated).toBe('1000');
       expect(calcRes.body.data.totalApprovedExpenses).toBe('3500');
@@ -737,7 +742,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     });
 
     it('finalizes settlement, creates immutable frozen snapshot, and sets version = 1', async () => {
-      const finalizeRes = await request(app)
+      const finalizeRes = await authed
         .post(`/api/v1/settlements/trip/${tripDId}/finalize`)
         .set('x-actor-id', 'SettlementAuditor')
         .send({
@@ -766,7 +771,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     });
 
     it('supports duplicate finalization idempotency without altering record or version', async () => {
-      const idempotentRes = await request(app)
+      const idempotentRes = await authed
         .post(`/api/v1/settlements/trip/${tripDId}/finalize`)
         .set('x-actor-id', 'SettlementAuditor')
         .send({ expectedVersion: 1 });
@@ -777,7 +782,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     });
 
     it('rejects concurrent finalization with version conflict (409)', async () => {
-      const conflictRes = await request(app)
+      const conflictRes = await authed
         .post(`/api/v1/settlements/trip/${tripDId}/finalize`)
         .set('x-actor-id', 'SettlementAuditor')
         .send({ expectedVersion: 99 }); // Outdated version
@@ -787,7 +792,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
     });
 
     it('reopens finalized settlement with documented reason and increments calculationVersion to 2', async () => {
-      const reopenRes = await request(app)
+      const reopenRes = await authed
         .post(`/api/v1/settlements/trip/${tripDId}/reopen`)
         .set('x-actor-id', 'OperationsSupervisor')
         .send({
@@ -804,7 +809,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
 
     it('prevents reopening when settlement postingStatus is already posted', async () => {
       // Re-finalize settlement
-      await request(app)
+      await authed
         .post(`/api/v1/settlements/trip/${tripDId}/finalize`)
         .set('x-actor-id', 'SettlementAuditor')
         .send({ expectedVersion: 2 });
@@ -818,7 +823,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
         },
       });
 
-      const reopenPostedRes = await request(app)
+      const reopenPostedRes = await authed
         .post(`/api/v1/settlements/trip/${tripDId}/reopen`)
         .set('x-actor-id', 'OperationsSupervisor')
         .send({ reason: 'Attempting to reopen posted record' });
@@ -834,7 +839,7 @@ describe('Phase 3 E2E Integration Tests (BE-18 to BE-22: Advances, Expenses, Set
   // =========================================================================
   describe('BE-22: Bata Policy Inspection & Status Endpoint', () => {
     it('returns deferred status with questionnaire reference and inspected domain components', async () => {
-      const res = await request(app).get('/api/v1/bata/status');
+      const res = await authed.get('/api/v1/bata/status');
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);

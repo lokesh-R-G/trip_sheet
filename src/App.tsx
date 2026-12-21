@@ -25,16 +25,29 @@ import { PayslipView } from './features/payslips/PayslipView';
 import { TLCMIntegrationView } from './features/integrations/TLCMIntegrationView';
 import { IntegrationLogsView } from './features/integrations/IntegrationLogsView';
 import { UsersPermissionsView } from './features/settings/UsersPermissionsView';
+import { RolesManagementView } from './features/settings/RolesManagementView';
 import { SecuritySettingsView } from './features/settings/SecuritySettingsView';
 import { ActiveSessionsView } from './features/settings/ActiveSessionsView';
 import { AuditLogView } from './features/audit/AuditLogView';
 import { SettingsView } from './features/settings/SettingsView';
+import { AccessDeniedView } from './features/auth/AccessDeniedView';
+import { canAccessPage, PAGE_PERMISSIONS } from './features/auth/routePermissions';
 
 function FleetAppContent() {
   const [currentPage, setCurrentPage] = useState<PageId>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const { authzLoaded, hasAnyPermission } = useAuth();
 
   const renderContent = () => {
+    if (authzLoaded && !canAccessPage(currentPage, hasAnyPermission)) {
+      return (
+        <AccessDeniedView
+          requiredPermissions={PAGE_PERMISSIONS[currentPage]}
+          onBack={() => setCurrentPage('dashboard')}
+        />
+      );
+    }
+
     switch (currentPage) {
       case 'dashboard':
         return <DashboardView onNavigate={setCurrentPage} />;
@@ -71,6 +84,8 @@ function FleetAppContent() {
         return <IntegrationLogsView />;
       case 'users-permissions':
         return <UsersPermissionsView />;
+      case 'roles-management':
+        return <RolesManagementView />;
       case 'security-settings':
         return <SecuritySettingsView />;
       case 'active-sessions':

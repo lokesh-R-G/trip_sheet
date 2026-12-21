@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ApiError, authApi, AuthApiResponse, setOnUnauthorizedHandler } from '../../services/api';
 
 export type AuthStatus =
@@ -30,12 +30,25 @@ export interface SessionWarningState {
   cause: 'idle' | 'absolute';
 }
 
+export interface AuthRoleSummary {
+  id: string;
+  code: string;
+  displayName: string;
+  isSystemProtected: boolean;
+}
+
 export interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
   session: AuthSessionMeta | null;
   sessionMessage: string | null;
   warningState: SessionWarningState;
+  roles: AuthRoleSummary[];
+  permissions: Record<string, string[]>;
+  authzLoaded: boolean;
+  hasPermission: (permissionCode: string) => boolean;
+  hasAnyPermission: (permissionCodes: string[]) => boolean;
+  refreshPermissions: () => Promise<void>;
   login: (userCode: string, password: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string, confirmPassword: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -44,6 +57,14 @@ export interface AuthContextValue {
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
+
+export const useAuth = (): AuthContextValue => {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return ctx;
+};
 
 const AUTH_CHANNEL_NAME = 'trip_sheet_auth_events';
 
@@ -58,6 +79,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     cause: 'idle',
   });
   const [sessionMessage, setSessionMessage] = useState<string | null>(null);
+  const [roles, setRoles] = useState<AuthRoleSummary[]>([]);
+  const [permissions, setPermissions] = useState<Record<string, string[]>>({});
+  const [authzLoaded, setAuthzLoaded] = useState<boolean>(false);
 
   const authEpochRef = useRef(0);
   const expirationTimerRef = useRef<number | null>(null);
@@ -90,6 +114,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearExpirationTimer();
       setUser(null);
       setSession(null);
+      setRoles([]);
+      setPermissions({});
+      setAuthzLoaded(false);
       setSessionMessage(message);
       setStatus(nextStatus);
     },
@@ -260,6 +287,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [broadcastEvent, clearAuthState]);
 
+  const refreshPermissions = useCallback(async () => {
+    try {
+      const ctx = await authApi.permissions();
+      setRoles(ctx.roles || []);
+      setPermissions(ctx.permissions || {});
+    } catch {
+      setRoles([]);
+      setPermissions({});
+    } finally {
+      setAuthzLoaded(true);
+    }
+  }, []);
+
+  const hasPermission = useCallback(
+    (permissionCode: string) => {
+      const scopes = permissions[permissionCode];
+      return Array.isArray(scopes) && scopes.length > 0 && !scopes.every((s) => s === 'NONE');
+    },
+    [permissions]
+  );
+
+  const hasAnyPermission = useCallback(
+    (permissionCodes: string[]) => permissionCodes.some((code) => hasPermission(code)),
+    [hasPermission]
+  );
+
+  useEffect(() => {
+    if (status === 'authenticated') {
+      void refreshPermissions();
+    }
+  }, [status, refreshPermissions]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -268,6 +327,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         session,
         sessionMessage,
         warningState,
+        roles,
+        permissions,
+        authzLoaded,
+        hasPermission,
+        hasAnyPermission,
+        refreshPermissions,
         login,
         changePassword,
         logout,

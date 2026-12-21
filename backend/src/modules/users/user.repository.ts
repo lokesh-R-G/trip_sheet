@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/database/prisma.js';
-import { ConflictError } from '../../shared/errors/index.js';
+import { ConflictError, DomainValidationError } from '../../shared/errors/index.js';
+import { SUPER_ADMIN_ROLE_CODE } from '../authorization/permission-catalogue.js';
 import { CreateAuditLogData } from '../audit/audit.repository.js';
 import { ListUsersQueryDTO, UserStatus } from './user.dto.js';
 
@@ -211,9 +212,40 @@ export class UserRepository {
     revokeActiveSessions: boolean = false
   ): Promise<UserWithDriver> {
     return prisma.$transaction(async (tx) => {
+      if (status !== 'active') {
+        const superRoles = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "roles" WHERE "code" = ${SUPER_ADMIN_ROLE_CODE} FOR UPDATE`
+        );
+        const superRoleId = superRoles[0]?.id;
+        if (superRoleId) {
+          const targetHasSuper = await tx.userRole.findFirst({
+            where: { userId: id, roleId: superRoleId, isActive: true },
+            select: { id: true },
+          });
+          if (targetHasSuper) {
+            const remainingSuperCount = await tx.userRole.count({
+              where: {
+                roleId: superRoleId,
+                isActive: true,
+                userId: { not: id },
+                user: { status: 'active', isActivated: true },
+              },
+            });
+            if (remainingSuperCount === 0) {
+              throw new DomainValidationError(
+                'Cannot deactivate or suspend the last active Super Administrator.'
+              );
+            }
+          }
+        }
+      }
+
       const updated = await tx.user.update({
         where: { id },
-        data: { status },
+        data: {
+          status,
+          authVersion: { increment: 1 },
+        },
         include: SAFE_USER_INCLUDE,
       });
 

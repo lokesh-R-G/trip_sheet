@@ -5,6 +5,10 @@ import { zUuid } from '../../../shared/validation/custom-types.js';
 import { validate } from '../../../shared/validation/validate.middleware.js';
 import { AuditEventBuilder } from '../../audit/audit-event.builder.js';
 import { auditRepository } from '../../audit/audit.repository.js';
+import { requireAuth, requireCsrf, requirePasswordChanged } from '../../auth/auth.middleware.js';
+import { requirePermission } from '../../authorization/authorization.middleware.js';
+import { authorizationService } from '../../authorization/authorization.service.js';
+import { ForbiddenError } from '../../../shared/errors/index.js';
 
 export const statutoryProfileRouter = Router();
 
@@ -35,10 +39,16 @@ const driverIdParamSchema = z.object({
  */
 statutoryProfileRouter.get(
   '/drivers/:driverId/statutory-profile',
+  requireAuth(),
+  requirePasswordChanged,
+  requirePermission('drivers.statutory.read'),
   validate({ params: driverIdParamSchema }),
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const { driverId } = req.params;
+      if (!authorizationService.canAccessDriverRecord(req.authz!, 'drivers.statutory.read', driverId)) {
+        return next(new ForbiddenError('You do not have access to this driver statutory profile.'));
+      }
       let profile = await prisma.driverStatutoryProfile.findUnique({
         where: { driverId },
       });
@@ -82,12 +92,19 @@ statutoryProfileRouter.get(
  */
 statutoryProfileRouter.put(
   '/drivers/:driverId/statutory-profile',
+  requireAuth(),
+  requirePasswordChanged,
+  requireCsrf,
+  requirePermission('drivers.statutory.update'),
   validate({ params: driverIdParamSchema, body: updateProfileSchema }),
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const { driverId } = req.params;
+      if (!authorizationService.canAccessDriverRecord(req.authz!, 'drivers.statutory.update', driverId)) {
+        return next(new ForbiddenError('You do not have permission to update this driver statutory profile.'));
+      }
       const data = req.body;
-      const actor = (req as any).user?.name || req.headers['x-actor-id'] || 'system';
+      const actor = `${req.auth!.user.userCode} (${req.auth!.user.id})`;
 
       const result = await runInTransaction(async (tx) => {
         const existing = await tx.driverStatutoryProfile.findUnique({

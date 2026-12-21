@@ -7,6 +7,7 @@ import { sessionService } from '../sessions/session.service.js';
 import { emailService } from '../email/email.service.js';
 import { EmailMessagePayload, EmailTransport } from '../email/email.types.js';
 import { loginRateLimiter } from '../auth/rate-limit.service.js';
+import { seedRbacFoundation } from '../../../../scripts/seed-rbac.js';
 
 class MockTestEmailTransport implements EmailTransport {
   public sentMessages: EmailMessagePayload[] = [];
@@ -76,6 +77,12 @@ describe('Phase 3: OTP Verification, Email Delivery, Account Activation & Passwo
     testAdminId = admin.id;
     createdUserIds.push(testAdminId);
 
+    await seedRbacFoundation(prisma);
+    const superRole = await prisma.role.findUniqueOrThrow({ where: { code: 'SUPER_ADMIN' } });
+    await prisma.userRole.create({
+      data: { userId: testAdminId, roleId: superRole.id, isActive: true, reason: 'Test fixture' },
+    });
+
     const { rawToken } = await sessionService.createSession({ userId: testAdminId });
     testAdminCsrf = 'p3-test-csrf-token-123456';
     testAdminCookie = `ts_session=${encodeURIComponent(rawToken)}; ts_csrf=${testAdminCsrf}`;
@@ -96,6 +103,9 @@ describe('Phase 3: OTP Verification, Email Delivery, Account Activation & Passwo
         where: { userId: { in: createdUserIds } },
       });
       await prisma.userOtpChallenge.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.userRole.deleteMany({
         where: { userId: { in: createdUserIds } },
       });
       await prisma.userSession.deleteMany({

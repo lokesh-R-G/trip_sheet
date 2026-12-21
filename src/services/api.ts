@@ -623,6 +623,19 @@ export const authApi = {
   me: async () => {
     return request<AuthApiResponse>('/auth/me');
   },
+  permissions: async () => {
+    return request<{
+      userId: string;
+      userCode: string;
+      driverId: string | null;
+      authVersion: number;
+      isBootstrapAdmin: boolean;
+      roles: Array<{ id: string; code: string; displayName: string; isSystemProtected: boolean }>;
+      permissions: Record<string, string[]>;
+      assignedDriverIds: string[];
+      assignedVehicleIds: string[];
+    }>('/auth/permissions');
+  },
   changePassword: async (data: {
     currentPassword: string;
     newPassword: string;
@@ -786,5 +799,120 @@ export const usersApi = {
       method: 'POST',
       body: JSON.stringify({}),
     });
+  },
+  getRoles: async (id: string) => {
+    return request<{ activeRoles: any[]; history: any[] }>(`/users/${id}/roles`);
+  },
+  updateRoles: async (id: string, data: { roleIds: string[]; reason: string }) => {
+    return request<{ activeRoles: any[]; history: any[] }>(`/users/${id}/roles`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+  getResourceScopes: async (id: string) => {
+    return request<{
+      activeAssignments: Array<{
+        id: string;
+        scopeCode: string;
+        resourceType: 'driver' | 'vehicle';
+        resourceId: string;
+        assignedAt: string;
+        reason: string | null;
+      }>;
+      history: any[];
+    }>(`/users/${id}/resource-scopes`);
+  },
+  updateResourceScopes: async (
+    id: string,
+    data: {
+      assignments: Array<{ resourceType: 'driver' | 'vehicle'; resourceId: string }>;
+      reason: string;
+    }
+  ) => {
+    return request<any>(`/users/${id}/resource-scopes`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+  getEffectivePermissions: async (id: string) => {
+    return request<any>(`/users/${id}/effective-permissions`);
+  },
+};
+
+export const rolesApi = {
+  list: async (params?: { page?: number; limit?: number; search?: string; status?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.search) q.append('search', params.search);
+    if (params?.status) q.append('status', params.status);
+    const qs = q.toString();
+    return requestWithMeta<any[]>(`/roles${qs ? `?${qs}` : ''}`);
+  },
+  getById: async (id: string) => {
+    return request<any>(`/roles/${id}`);
+  },
+  create: async (data: {
+    code: string;
+    name: string;
+    description?: string | null;
+    reason: string;
+  }) => {
+    return request<any>('/roles', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  update: async (
+    id: string,
+    data: { name?: string; description?: string | null; expectedVersion: number; reason: string }
+  ) => {
+    return request<any>(`/roles/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+  archive: async (id: string, expectedVersion: number, reason: string) => {
+    return request<any>(`/roles/${id}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ expectedVersion, reason }),
+    });
+  },
+  restore: async (id: string, expectedVersion: number, reason: string) => {
+    return request<any>(`/roles/${id}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ expectedVersion, reason }),
+    });
+  },
+  getPermissions: async (id: string) => {
+    return request<any>(`/roles/${id}/permissions`);
+  },
+  updatePermissions: async (
+    id: string,
+    data: {
+      expectedVersion: number;
+      reason: string;
+      grants: Array<{ permissionCode: string; scopeCodes: string[] }>;
+    }
+  ) => {
+    return request<any>(`/roles/${id}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+  getUsers: async (id: string) => {
+    return request<any[]>(`/roles/${id}/users`);
+  },
+};
+
+export const permissionsApi = {
+  list: async () => {
+    return request<any[]>('/permissions');
+  },
+};
+
+export const accessScopesApi = {
+  list: async () => {
+    return request<any[]>('/access-scopes');
   },
 };

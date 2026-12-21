@@ -2,8 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { app } from '../../../app.js';
 import { prisma } from '../../../shared/database/prisma.js';
+import { createTestSuperAdminAuth, makeAuthedRequest, TestAdminAuth } from '../../../test-helpers/auth-fixture.js';
 
 describe('Driver Attendance Module Integration Tests', () => {
+  let adminAuth: TestAdminAuth;
+  const authed = makeAuthedRequest(app, () => adminAuth);
   let driver1Id: string;
   let driver2Id: string;
   let vehicleId: string;
@@ -11,6 +14,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   let createdAttendanceId: string;
 
   beforeAll(async () => {
+    adminAuth = await createTestSuperAdminAuth('90');
     // 1. Setup clean drivers
     const d1 = await prisma.driver.create({
       data: {
@@ -46,6 +50,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   afterAll(async () => {
+    if (adminAuth) await adminAuth.cleanup();
     // Cleanup any trips referencing test drivers first
     const testTrips = await prisma.trip.findMany({
       where: { driverId: { in: [driver1Id, driver2Id] } },
@@ -67,7 +72,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   it('1. Daily attendance marking API marks driver attendance successfully', async () => {
-    const res = await request(app)
+    const res = await authed
       .post('/api/v1/attendances')
       .send({
         driverId: driver1Id,
@@ -90,7 +95,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   it('2. Duplicate attendance prevention: cannot record attendance for same driver on same date twice', async () => {
-    const res = await request(app)
+    const res = await authed
       .post('/api/v1/attendances')
       .send({
         driverId: driver1Id,
@@ -104,7 +109,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   it('3. Attendance without trips: driver has valid attendance record even with no trips assigned', async () => {
-    const res = await request(app)
+    const res = await authed
       .get(`/api/v1/attendances/${createdAttendanceId}`);
 
     expect(res.status).toBe(200);
@@ -117,7 +122,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   it('4. Attendance listing API with filters (driver, date, status)', async () => {
-    const res = await request(app)
+    const res = await authed
       .get('/api/v1/attendances')
       .query({ driverId: driver1Id, date: testDate });
 
@@ -128,7 +133,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   it('5. Bulk attendance marking API handles multiple drivers', async () => {
-    const res = await request(app)
+    const res = await authed
       .post('/api/v1/attendances/bulk')
       .send({
         attendanceDate: '2026-11-16',
@@ -145,7 +150,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   it('6. Attendance update and correction API records audit log', async () => {
-    const res = await request(app)
+    const res = await authed
       .patch(`/api/v1/attendances/${createdAttendanceId}`)
       .send({
         status: 'half_day',
@@ -158,7 +163,7 @@ describe('Driver Attendance Module Integration Tests', () => {
     expect(res.body.data.status).toBe('half_day');
 
     // Check audit history
-    const auditRes = await request(app)
+    const auditRes = await authed
       .get(`/api/v1/attendances/${createdAttendanceId}/audit`);
 
     expect(auditRes.status).toBe(200);
@@ -169,7 +174,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   });
 
   it('7. Monthly attendance summary API aggregates statuses accurately', async () => {
-    const res = await request(app)
+    const res = await authed
       .get('/api/v1/attendances/summary/monthly')
       .query({ month: '2026-11', driverId: driver1Id });
 
@@ -184,7 +189,7 @@ describe('Driver Attendance Module Integration Tests', () => {
   it('8. Multiple trips for one driver on one date while having one daily attendance record', async () => {
     const tripDate = '2026-11-15T09:00:00.000Z';
     // Trip 1
-    const trip1Res = await request(app)
+    const trip1Res = await authed
       .post('/api/v1/trips')
       .send({
         driverId: driver1Id,
@@ -198,7 +203,7 @@ describe('Driver Attendance Module Integration Tests', () => {
     expect(trip1Res.status).toBe(201);
 
     // Trip 2 on same day
-    const trip2Res = await request(app)
+    const trip2Res = await authed
       .post('/api/v1/trips')
       .send({
         driverId: driver1Id,
@@ -231,7 +236,7 @@ describe('Driver Attendance Module Integration Tests', () => {
 
   it('9. Overnight trips: multi-day trip does not automatically create duplicate attendance records', async () => {
     // Overnight trip from Nov 20 to Nov 22
-    const tripRes = await request(app)
+    const tripRes = await authed
       .post('/api/v1/trips')
       .send({
         driverId: driver1Id,
@@ -269,7 +274,7 @@ describe('Driver Attendance Module Integration Tests', () => {
 
   it('10. Trip integration displays warnings for absent driver or driver on leave', async () => {
     // driver2 is on leave on 2026-11-16
-    const tripRes = await request(app)
+    const tripRes = await authed
       .post('/api/v1/trips')
       .send({
         driverId: driver2Id,

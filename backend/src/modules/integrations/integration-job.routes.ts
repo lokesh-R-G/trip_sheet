@@ -3,10 +3,13 @@ import { prisma, handlePrismaError } from '../../shared/database/prisma.js';
 import { z } from 'zod';
 import { zUuid } from '../../shared/validation/custom-types.js';
 import { validate } from '../../shared/validation/validate.middleware.js';
+import { requireAuth, requireCsrf, requirePasswordChanged } from '../auth/auth.middleware.js';
+import { requirePermission } from '../authorization/authorization.middleware.js';
 
 export const integrationJobRouter = Router();
+integrationJobRouter.use(requireAuth(), requirePasswordChanged);
 
-integrationJobRouter.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+integrationJobRouter.get('/', requirePermission('integrations.read'), async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const jobs = await prisma.integrationJob.findMany({
       include: {
@@ -24,6 +27,8 @@ integrationJobRouter.get('/', async (_req: Request, res: Response, next: NextFun
 
 integrationJobRouter.post(
   '/:id/retry',
+  requireCsrf,
+  requirePermission('integrations.retry'),
   validate({ params: z.object({ id: zUuid }) }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {

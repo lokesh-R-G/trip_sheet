@@ -4,10 +4,10 @@ import { validate } from '../../shared/validation/validate.middleware.js';
 import { zUuid } from '../../shared/validation/custom-types.js';
 import {
   requireAuth,
-  requireBootstrapAdmin,
   requireCsrf,
   requirePasswordChanged,
 } from '../auth/auth.middleware.js';
+import { requirePermission } from '../authorization/authorization.middleware.js';
 import { sessionService } from './session.service.js';
 
 const listAdminSessionsQuerySchema = z.object({
@@ -23,10 +23,11 @@ const revokeBodySchema = z.object({
 });
 
 const router = Router();
-router.use(requireAuth(), requirePasswordChanged, requireBootstrapAdmin, requireCsrf);
+router.use(requireAuth(), requirePasswordChanged, requireCsrf);
 
 router.get(
   '/sessions',
+  requirePermission('iam.sessions.read'),
   validate({ query: listAdminSessionsQuerySchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -45,6 +46,7 @@ router.get(
 
 router.get(
   '/users/:userId/sessions',
+  requirePermission('iam.sessions.read'),
   validate({ params: z.object({ userId: zUuid }) }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -62,6 +64,7 @@ router.get(
 
 router.post(
   '/sessions/:sessionId/revoke',
+  requirePermission('iam.sessions.revoke'),
   validate({ params: z.object({ sessionId: zUuid }), body: revokeBodySchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -82,6 +85,7 @@ router.post(
 
 router.post(
   '/users/:userId/sessions/revoke-all',
+  requirePermission('iam.sessions.revoke'),
   validate({ params: z.object({ userId: zUuid }), body: revokeBodySchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {

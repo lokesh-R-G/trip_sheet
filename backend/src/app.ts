@@ -19,6 +19,13 @@ import { authRouter } from './modules/auth/auth.routes.js';
 import { userRouter } from './modules/users/user.routes.js';
 import { securitySettingsRouter } from './modules/security-settings/security-settings.routes.js';
 import { adminSessionRouter } from './modules/sessions/admin-session.routes.js';
+import {
+  accessScopeRouter,
+  permissionRouter,
+  roleRouter,
+} from './modules/roles/role.routes.js';
+import { requireAuth, requirePasswordChanged } from './modules/auth/auth.middleware.js';
+import { requirePermission } from './modules/authorization/authorization.middleware.js';
 import { bataPolicyService } from './modules/bata/bata-policy.service.js';
 import { AppError } from './shared/errors/index.js';
 import { prisma } from './shared/database/prisma.js';
@@ -106,8 +113,16 @@ app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/users', userRouter);
 app.use('/api/v1/security-settings', securitySettingsRouter);
 app.use('/api/v1/admin', adminSessionRouter);
+app.use('/api/v1/roles', roleRouter);
+app.use('/api/v1/permissions', permissionRouter);
+app.use('/api/v1/access-scopes', accessScopeRouter);
 
-app.get('/api/v1/bata/status', (_req: Request, res: Response) => {
+app.get(
+  '/api/v1/bata/status',
+  requireAuth(),
+  requirePasswordChanged,
+  requirePermission('bata.read'),
+  (_req: Request, res: Response) => {
   res.status(200).json({
     success: true,
     data: bataPolicyService.getPolicyStatus(),

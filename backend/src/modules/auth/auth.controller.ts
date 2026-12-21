@@ -3,6 +3,7 @@ import { Request, Response, NextFunction } from 'express';
 import { getSecurityConfig } from '../sessions/session.types.js';
 import { sessionService } from '../sessions/session.service.js';
 import { securityPolicyResolver } from '../security-settings/security-policy.resolver.js';
+import { authorizationService } from '../authorization/authorization.service.js';
 import { parseCookies } from './auth.middleware.js';
 import { authService, AuthService } from './auth.service.js';
 
@@ -266,6 +267,15 @@ export class AuthController {
         ipAddress
       );
       res.status(200).json({ success: true, data: { revokedCount: count } });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  public myPermissions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authz = await authorizationService.resolveForUser(req.auth!.user.id);
+      res.status(200).json({ success: true, data: authz });
     } catch (err) {
       next(err);
     }

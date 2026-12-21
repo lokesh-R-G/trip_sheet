@@ -1,14 +1,18 @@
 import request from 'supertest';
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { app } from '../../app.js';
 import { prisma } from '../../shared/database/prisma.js';
+import { createTestSuperAdminAuth, makeAuthedRequest, TestAdminAuth } from '../../test-helpers/auth-fixture.js';
 
 describe('Driver Attendance-Based Payroll Integration Tests (Parity & Workflow)', () => {
+  let adminAuth: TestAdminAuth;
+  const authed = makeAuthedRequest(app, () => adminAuth);
   let driver1Id: string;
   let driver2Id: string;
   let structureId: string;
 
   beforeAll(async () => {
+    adminAuth = await createTestSuperAdminAuth('89');
     // Clean up any previous test runs for 2026-11
     const oldRun = await prisma.payrollRun.findUnique({ where: { month: '2026-11' } });
     if (oldRun) {
@@ -184,12 +188,12 @@ describe('Driver Attendance-Based Payroll Integration Tests (Parity & Workflow)'
   });
 
   it('1. GET & PUT /api/v1/drivers/:driverId/statutory-profile updates driver profile with audit event', async () => {
-    const getRes = await request(app).get(`/api/v1/drivers/${driver1Id}/statutory-profile`);
+    const getRes = await authed.get(`/api/v1/drivers/${driver1Id}/statutory-profile`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.success).toBe(true);
     expect(getRes.body.data.pfEnabled).toBe(true);
 
-    const putRes = await request(app)
+    const putRes = await authed
       .put(`/api/v1/drivers/${driver1Id}/statutory-profile`)
       .set('x-actor-id', 'hr-manager')
       .send({
@@ -214,7 +218,7 @@ describe('Driver Attendance-Based Payroll Integration Tests (Parity & Workflow)'
   });
 
   it('2. POST /api/v1/payroll/generate runs ESS salary calculation engine with attendance and proration', async () => {
-    const genRes = await request(app)
+    const genRes = await authed
       .post('/api/v1/payroll/generate')
       .set('x-actor-id', 'payroll-admin')
       .send({
@@ -262,12 +266,12 @@ describe('Driver Attendance-Based Payroll Integration Tests (Parity & Workflow)'
   });
 
   it('3. Prevents payroll finalization if records are unapproved, then allows finalization once approved', async () => {
-    const getRes = await request(app).get('/api/v1/payroll/month/2026-11');
+    const getRes = await authed.get('/api/v1/payroll/month/2026-11');
     const run = getRes.body.data;
     expect(run).toBeDefined();
 
     // Attempt to finalize while records are 'pending'
-    const failFinalize = await request(app)
+    const failFinalize = await authed
       .post(`/api/v1/payroll/${run.id}/finalize`)
       .set('x-actor-id', 'cfo');
 
@@ -275,7 +279,7 @@ describe('Driver Attendance-Based Payroll Integration Tests (Parity & Workflow)'
 
     // Approve each driver's record
     for (const rec of run.records) {
-      const appRes = await request(app)
+      const appRes = await authed
         .post(`/api/v1/payroll/records/${rec.id}/approve`)
         .set('x-actor-id', 'payroll-manager')
         .send({ notes: 'Verified attendance and calculations' });
@@ -283,16 +287,16 @@ describe('Driver Attendance-Based Payroll Integration Tests (Parity & Workflow)'
     }
 
     // Now finalize run
-    const successFinalize = await request(app)
+    const successFinalize = await authed
       .post(`/api/v1/payroll/${run.id}/finalize`)
       .set('x-actor-id', 'cfo');
 
     expect(successFinalize.status).toBe(200);
     expect(successFinalize.body.data.status).toBe('finalized');
-    expect(successFinalize.body.data.finalizedBy).toBe('cfo');
+    expect(successFinalize.body.data.finalizedBy).toContain(adminAuth.userId);
 
     // Verify recalculation / overwrite is blocked once finalized
-    const blockRegenerate = await request(app)
+    const blockRegenerate = await authed
       .post('/api/v1/payroll/generate')
       .set('x-actor-id', 'payroll-admin')
       .send({ month: '2026-11' });

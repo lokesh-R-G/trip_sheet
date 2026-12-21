@@ -5,6 +5,7 @@ import { app } from '../../app.js';
 import { prisma } from '../../shared/database/prisma.js';
 import { loginRateLimiter } from './rate-limit.service.js';
 import { sessionService } from '../sessions/session.service.js';
+import { seedRbacFoundation } from '../../../../scripts/seed-rbac.js';
 
 function getCookiesFromResponse(res: request.Response): {
   session: string;
@@ -87,6 +88,12 @@ describe('Phase 2: Password Authentication & Minimum Session Infrastructure', ()
     mustChangeAdminId = adminUser.id;
     createdUserIds.push(mustChangeAdminId);
 
+    await seedRbacFoundation(prisma);
+    const superRole = await prisma.role.findUniqueOrThrow({ where: { code: 'SUPER_ADMIN' } });
+    await prisma.userRole.create({
+      data: { userId: mustChangeAdminId, roleId: superRole.id, isActive: true, reason: 'Test fixture' },
+    });
+
     const pendingUser = await prisma.user.create({
       data: {
         userCode: pendingUserCode,
@@ -123,6 +130,9 @@ describe('Phase 2: Password Authentication & Minimum Session Infrastructure', ()
 
   afterAll(async () => {
     if (createdUserIds.length > 0) {
+      await prisma.userRole.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
       await prisma.userSession.deleteMany({
         where: { userId: { in: createdUserIds } },
       });

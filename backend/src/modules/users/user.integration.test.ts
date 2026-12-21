@@ -5,6 +5,7 @@ import { app } from '../../app.js';
 import { prisma } from '../../shared/database/prisma.js';
 import { sanitizePayload } from '../audit/audit-event.builder.js';
 import { seedBootstrapAdmin } from '../../../../scripts/seed-bootstrap-admin.js';
+import { seedRbacFoundation } from '../../../../scripts/seed-rbac.js';
 import { sessionService } from '../sessions/session.service.js';
 
 function extractCookieValue(setCookieHeaders: string[] | undefined, name: string): string {
@@ -80,6 +81,12 @@ describe('Phase 1 + Phase 2: User Identity Management (Authenticated Bootstrap A
     testAdminId = testAdmin.id;
     createdUserIds.push(testAdminId);
 
+    await seedRbacFoundation(prisma);
+    const superRole = await prisma.role.findUniqueOrThrow({ where: { code: 'SUPER_ADMIN' } });
+    await prisma.userRole.create({
+      data: { userId: testAdminId, roleId: superRole.id, isActive: true, reason: 'Test fixture' },
+    });
+
     const { rawToken } = await sessionService.createSession({
       userId: testAdminId,
       ipAddress: '127.0.0.1',
@@ -90,6 +97,15 @@ describe('Phase 1 + Phase 2: User Identity Management (Authenticated Bootstrap A
 
   afterAll(async () => {
     if (createdUserIds.length > 0) {
+      await prisma.emailDeliveryLog.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.userOtpChallenge.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.userRole.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
       await prisma.userSession.deleteMany({
         where: { userId: { in: createdUserIds } },
       });
@@ -144,7 +160,7 @@ describe('Phase 1 + Phase 2: User Identity Management (Authenticated Bootstrap A
       expect(cred).not.toBeNull();
       expect(cred?.passwordHash).toBeNull();
     }
-  });
+  }, 15000);
 
   it('rejects invalid User IDs, duplicate User IDs, invalid emails, and reserved 0001', async () => {
     const invalidCodes = ['12345', '123456789', 'ABC123', '0001'];

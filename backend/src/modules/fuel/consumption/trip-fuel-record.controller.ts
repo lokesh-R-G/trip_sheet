@@ -1,12 +1,26 @@
 import { Request, Response, NextFunction } from 'express';
 import { tripFuelRecordService, TripFuelRecordService } from './trip-fuel-record.service.js';
+import { authorizationService } from '../../authorization/authorization.service.js';
+import { ForbiddenError } from '../../../shared/errors/index.js';
+import { prisma } from '../../../shared/database/prisma.js';
+
+async function assertTripFuelScope(req: Request, permissionCode: string): Promise<void> {
+  const trip = await prisma.trip.findUnique({
+    where: { id: req.params.tripId },
+    select: { driverId: true, vehicleId: true },
+  });
+  if (trip && !authorizationService.canAccessTripRecord(req.authz!, permissionCode, trip)) {
+    throw new ForbiddenError('You do not have scope access to fuel records for this trip.');
+  }
+}
 
 export class TripFuelRecordController {
   constructor(private service: TripFuelRecordService = tripFuelRecordService) {}
 
   save = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const actor = (req.headers['x-actor-id'] as string) || req.body.recordedBy || 'system';
+      await assertTripFuelScope(req, 'trip_fuel.manage');
+      const actor = `${req.auth!.user.userCode} (${req.auth!.user.id})`;
       const result = await this.service.saveFuelRecord(req.params.tripId, req.body, actor);
       res.status(200).json({
         success: true,
@@ -19,7 +33,8 @@ export class TripFuelRecordController {
 
   addAddition = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const actor = (req.headers['x-actor-id'] as string) || 'system';
+      await assertTripFuelScope(req, 'trip_fuel.manage');
+      const actor = `${req.auth!.user.userCode} (${req.auth!.user.id})`;
       const result = await this.service.addAddition(req.params.tripId, req.body, actor);
       res.status(201).json({
         success: true,
@@ -32,6 +47,7 @@ export class TripFuelRecordController {
 
   getByTripId = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+      await assertTripFuelScope(req, 'trip_fuel.read');
       const result = await this.service.getFuelRecord(req.params.tripId);
       if (!result) {
         res.status(404).json({

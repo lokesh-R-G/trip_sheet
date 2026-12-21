@@ -22,9 +22,12 @@ import {
   Sliders,
   ChevronLeft,
   ChevronRight,
-  Shield
+  Shield,
+  KeyRound
 } from 'lucide-react';
 import { useFleetStore } from '../../services/store';
+import { useAuth } from '../../features/auth/AuthProvider';
+import { canAccessPage } from '../../features/auth/routePermissions';
 
 export type PageId =
   | 'dashboard'
@@ -45,6 +48,7 @@ export type PageId =
   | 'tlcm-integration'
   | 'integration-logs'
   | 'users-permissions'
+  | 'roles-management'
   | 'security-settings'
   | 'active-sessions'
   | 'audit-logs'
@@ -64,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse
 }) => {
   const { trips, advances, integrationJobs, payrollRuns } = useFleetStore();
+  const { hasAnyPermission } = useAuth();
 
   const pendingDeductionsCount = trips.filter(
     t => t.fuelDeduction.reviewStatus === 'pending_review' && t.fuelDeduction.potentialDeductionAmount > 0
@@ -157,6 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       group: 'Administration',
       items: [
         { id: 'users-permissions' as PageId, label: 'Users & Permissions', icon: ShieldCheck },
+        { id: 'roles-management' as PageId, label: 'Roles & Matrix', icon: KeyRound },
         { id: 'security-settings' as PageId, label: 'Security Settings', icon: Shield },
         { id: 'active-sessions' as PageId, label: 'Active Sessions', icon: History },
         { id: 'audit-logs' as PageId, label: 'Audit Logs', icon: ClipboardList },
@@ -208,7 +214,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation Links */}
       <div className="flex-1 overflow-y-auto px-2.5 py-4 space-y-6">
-        {navGroups.map(group => (
+        {navGroups
+          .map((group) => ({
+            ...group,
+            items: group.items.filter((item) => canAccessPage(item.id, hasAnyPermission)),
+          }))
+          .filter((group) => group.items.length > 0)
+          .map(group => (
           <div key={group.group}>
             {!isCollapsed && (
               <div className="px-2.5 mb-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">

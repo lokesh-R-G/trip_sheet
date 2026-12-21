@@ -2,8 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { app } from './app.js';
 import { prisma } from './shared/database/prisma.js';
+import { createTestSuperAdminAuth, makeAuthedRequest, TestAdminAuth } from './test-helpers/auth-fixture.js';
 
 describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
+  let adminAuth: TestAdminAuth;
+  const authed = makeAuthedRequest(app, () => adminAuth);
   let createdDriverId: string;
   let testVehicleId: string;
   let testVehicleReg: string;
@@ -11,6 +14,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
   let tripVersion = 1;
 
   beforeAll(async () => {
+    adminAuth = await createTestSuperAdminAuth('91');
     // Create unique test vehicle for this run
     const uniqueVehNumber = 'TN-TEST-' + Date.now().toString().slice(-6);
     const vehicle = await prisma.vehicle.create({
@@ -50,11 +54,12 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
   });
 
   afterAll(async () => {
+    if (adminAuth) await adminAuth.cleanup();
     await prisma.$disconnect();
   });
 
   it('GET /api/v1/health returns healthy and database connected', async () => {
-    const res = await request(app).get('/api/v1/health');
+    const res = await authed.get('/api/v1/health');
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.status).toBe('healthy');
@@ -66,7 +71,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     const uniqueLicense = `TN-LIC-${Date.now()}`;
 
     it('POST /api/v1/drivers creates a new commercial driver', async () => {
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/drivers')
         .send({
           driverNumber: uniqueDriverNumber,
@@ -91,7 +96,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('POST /api/v1/drivers rejects duplicate driver number with 409 Conflict', async () => {
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/drivers')
         .send({
           driverNumber: uniqueDriverNumber, // duplicate!
@@ -110,7 +115,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('GET /api/v1/drivers/:id retrieves driver with vehicle reference', async () => {
-      const res = await request(app).get(`/api/v1/drivers/${createdDriverId}`);
+      const res = await authed.get(`/api/v1/drivers/${createdDriverId}`);
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.id).toBe(createdDriverId);
@@ -118,7 +123,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('GET /api/v1/drivers lists drivers with pagination and search filter', async () => {
-      const res = await request(app)
+      const res = await authed
         .get('/api/v1/drivers')
         .query({ search: 'Muthuvel', limit: 10 });
 
@@ -129,7 +134,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('PATCH /api/v1/drivers/:id updates permitted driver details', async () => {
-      const res = await request(app)
+      const res = await authed
         .patch(`/api/v1/drivers/${createdDriverId}`)
         .send({
           notes: 'Updated safety certification in 2026',
@@ -140,7 +145,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('PATCH /api/v1/drivers/:id/status updates status and records audit log', async () => {
-      const res = await request(app)
+      const res = await authed
         .patch(`/api/v1/drivers/${createdDriverId}/status`)
         .send({
           status: 'on_leave',
@@ -151,7 +156,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
       expect(res.body.data.status).toBe('on_leave');
 
       // Change back to active
-      await request(app)
+      await authed
         .patch(`/api/v1/drivers/${createdDriverId}/status`)
         .send({ status: 'active', reason: 'Returned from leave' });
     });
@@ -159,7 +164,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
 
   describe('BE-04 / BE-06 / BE-08: Trip Creation & Odometer Engine', () => {
     it('POST /api/v1/trips creates trip in draft with Case 1 odometer evaluation', async () => {
-      const res = await request(app)
+      const res = await authed
         .post('/api/v1/trips')
         .send({
           driverId: createdDriverId,
@@ -216,7 +221,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('GET /api/v1/trips/:id retrieves trip with populated relations', async () => {
-      const res = await request(app).get(`/api/v1/trips/${createdTripId}`);
+      const res = await authed.get(`/api/v1/trips/${createdTripId}`);
       expect(res.status).toBe(200);
       expect(res.body.data.id).toBe(createdTripId);
       expect(res.body.data.driverName).toBe('Muthuvel Karunanidhi');
@@ -226,7 +231,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
 
   describe('BE-05: Route Segments Management', () => {
     it('GET /api/v1/trips/:id/segments returns segments ordered by sequence', async () => {
-      const res = await request(app).get(`/api/v1/trips/${createdTripId}/segments`);
+      const res = await authed.get(`/api/v1/trips/${createdTripId}/segments`);
       expect(res.status).toBe(200);
       expect(res.body.data.length).toBe(2);
       expect(res.body.data[0].sequence).toBe(1);
@@ -234,7 +239,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('POST /api/v1/trips/:id/segments adds third segment', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${createdTripId}/segments`)
         .send({
           sequence: 3,
@@ -251,11 +256,11 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('PUT /api/v1/trips/:id/segments/reorder reorders segments transactionally without duplicate conflicts', async () => {
-      const segmentsRes = await request(app).get(`/api/v1/trips/${createdTripId}/segments`);
+      const segmentsRes = await authed.get(`/api/v1/trips/${createdTripId}/segments`);
       const [seg1, seg2, seg3] = segmentsRes.body.data;
 
       // Reverse order: seg3 -> 1, seg2 -> 2, seg1 -> 3
-      const reorderRes = await request(app)
+      const reorderRes = await authed
         .put(`/api/v1/trips/${createdTripId}/segments/reorder`)
         .send({
           segments: [
@@ -275,7 +280,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
 
   describe('BE-04 / BE-10: Trip Lifecycle State Machine & Concurrency Control', () => {
     it('POST /api/v1/trips/:id/transition dispatches trip: draft -> in_progress', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${createdTripId}/transition`)
         .send({
           targetStatus: 'in_progress',
@@ -288,7 +293,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('POST /api/v1/trips/:id/transition rejects concurrent transition with stale version (HTTP 409 Conflict)', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${createdTripId}/transition`)
         .send({
           targetStatus: 'completed',
@@ -301,7 +306,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('POST /api/v1/trips/:id/transition completes trip: in_progress -> completed', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${createdTripId}/transition`)
         .send({
           targetStatus: 'completed',
@@ -315,7 +320,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('POST /api/v1/trips/:id/transition rejects reopening completed trip (terminal state)', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${createdTripId}/transition`)
         .send({
           targetStatus: 'in_progress',
@@ -327,7 +332,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('PATCH /api/v1/trips/:id rejects ordinary updates on completed trip', async () => {
-      const res = await request(app)
+      const res = await authed
         .patch(`/api/v1/trips/${createdTripId}`)
         .send({
           startingLocation: 'Illegal Change',
@@ -339,7 +344,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
     });
 
     it('POST /api/v1/trips/:id/exceptional-correction allows authorized supervisor correction notes on closed trip', async () => {
-      const res = await request(app)
+      const res = await authed
         .post(`/api/v1/trips/${createdTripId}/exceptional-correction`)
         .send({
           reason: 'Supervisor manual review verified toll receipts on leg 2.',
@@ -354,7 +359,7 @@ describe('Phase 1 E2E API Integration Tests (BE-01 to BE-10)', () => {
 
   describe('BE-09: Audit Logs Verification', () => {
     it('GET /api/v1/audit-logs retrieves audit trail generated by driver and trip operations', async () => {
-      const res = await request(app)
+      const res = await authed
         .get('/api/v1/audit-logs')
         .query({ entityId: createdTripId });
 
