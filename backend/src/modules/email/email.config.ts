@@ -22,7 +22,7 @@ export function getSmtpConfigStatus(): SmtpConfigValidationResult {
   const user = process.env.SMTP_USER?.trim() || '';
   const password = process.env.SMTP_PASSWORD || '';
   const fromEmail = process.env.SMTP_FROM_EMAIL?.trim() || '';
-  const fromName = process.env.SMTP_FROM_NAME?.trim() || 'Apex Fleet Trip Sheet';
+  const fromName = process.env.SMTP_FROM_NAME?.trim() || 'IDSL FLEET Trip Sheet';
   const appUrl = process.env.APP_URL?.trim() || '';
 
   const missingKeys: string[] = [];

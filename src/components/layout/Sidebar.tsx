@@ -173,9 +173,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`fixed top-0 bottom-0 left-0 z-30 flex flex-col bg-white border-r border-gray-200 transition-all duration-200 ${
-        isCollapsed ? 'w-18' : 'w-64'
-      }`}
+      className={`fixed top-0 bottom-0 left-0 z-30 flex flex-col bg-white border-r border-gray-200 transition-all duration-200 ${isCollapsed ? 'w-18' : 'w-64'
+        }`}
     >
       {/* Brand Header */}
       <div className="h-16 flex items-center justify-between px-4 border-b border-gray-200 shrink-0 bg-white">
@@ -186,7 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="truncate">
               <div className="text-sm font-bold text-gray-900 tracking-tight leading-none truncate">
-                APEX FLEET
+                IDSL FLEET
               </div>
               <div className="text-[11px] font-medium text-emerald-700 tracking-tight mt-1 truncate">
                 Trip Sheet & Payroll
@@ -204,9 +203,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           onClick={onToggleCollapse}
           title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className={`p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors ${
-            isCollapsed ? 'hidden' : 'block'
-          }`}
+          className={`p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors ${isCollapsed ? 'hidden' : 'block'
+            }`}
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
@@ -221,53 +219,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }))
           .filter((group) => group.items.length > 0)
           .map(group => (
-          <div key={group.group}>
-            {!isCollapsed && (
-              <div className="px-2.5 mb-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
-                {group.group}
+            <div key={group.group}>
+              {!isCollapsed && (
+                <div className="px-2.5 mb-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
+                  {group.group}
+                </div>
+              )}
+              <div className="space-y-0.5">
+                {group.items.map(item => {
+                  const Icon = item.icon;
+                  const isActive = currentPage === item.id;
+
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => onNavigate(item.id)}
+                      title={isCollapsed ? item.label : undefined}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-all ${isActive
+                          ? 'bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200/80 shadow-xs'
+                          : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 border border-transparent'
+                        } ${isCollapsed ? 'justify-center px-0' : ''}`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-700' : 'text-gray-500'
+                          }`}
+                      />
+
+                      {!isCollapsed && (
+                        <span className="truncate flex-1 text-left">{item.label}</span>
+                      )}
+
+                      {!isCollapsed && item.badge && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 ${item.badgeColor || 'bg-gray-100 text-gray-600'
+                            }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-            <div className="space-y-0.5">
-              {group.items.map(item => {
-                const Icon = item.icon;
-                const isActive = currentPage === item.id;
-
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => onNavigate(item.id)}
-                    title={isCollapsed ? item.label : undefined}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-all ${
-                      isActive
-                        ? 'bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200/80 shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 border border-transparent'
-                    } ${isCollapsed ? 'justify-center px-0' : ''}`}
-                  >
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-emerald-700' : 'text-gray-500'
-                      }`}
-                    />
-
-                    {!isCollapsed && (
-                      <span className="truncate flex-1 text-left">{item.label}</span>
-                    )}
-
-                    {!isCollapsed && item.badge && (
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 ${
-                          item.badgeColor || 'bg-gray-100 text-gray-600'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
             </div>
-          </div>
-        ))}
+          ))}
       </div>
 
       {/* Bottom Collapsed Toggle & Status */}

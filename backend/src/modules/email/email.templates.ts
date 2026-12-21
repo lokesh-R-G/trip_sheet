@@ -24,12 +24,12 @@ export function renderAccountActivationEmail(params: {
     ? `<p style="margin:12px 0;font-size:13px;color:#374151;">Application URL: <a href="${escapeHtml(params.appUrl)}">${escapeHtml(params.appUrl)}</a></p>`
     : '';
 
-  const subject = `Account Activation — User ID ${params.userCode} (Apex Fleet Trip Sheet)`;
+  const subject = `Account Activation — User ID ${params.userCode} (IDSL FLEET Trip Sheet)`;
 
   const text = [
     `Hello ${params.fullName},`,
     '',
-    'An account has been created for you in the Apex Fleet Trip Sheet Management System.',
+    'An account has been created for you in the IDSL FLEET Trip Sheet Management System.',
     '',
     `User ID: ${params.userCode}`,
     `Activation OTP: ${params.otp}`,
@@ -46,7 +46,7 @@ export function renderAccountActivationEmail(params: {
 
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:20px;border:1px solid #e5e7eb;border-radius:10px;background:#ffffff;color:#1f2937;">
-      <h2 style="margin:0 0 12px;color:#047857;font-size:18px;">Apex Fleet — Account Activation</h2>
+      <h2 style="margin:0 0 12px;color:#047857;font-size:18px;">IDSL FLEET — Account Activation</h2>
       <p style="margin:0 0 12px;font-size:14px;">Hello <strong>${safeName}</strong>,</p>
       <p style="margin:0 0 16px;font-size:14px;">Your Trip Sheet user account is ready for first-time activation.</p>
       <div style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:16px;">
@@ -82,7 +82,7 @@ export function renderPasswordRecoveryEmail(params: {
     ? `<p style="margin:12px 0;font-size:13px;color:#374151;">Application URL: <a href="${escapeHtml(params.appUrl)}">${escapeHtml(params.appUrl)}</a></p>`
     : '';
 
-  const subject = `Password Recovery OTP — User ID ${params.userCode} (Apex Fleet Trip Sheet)`;
+  const subject = `Password Recovery OTP — User ID ${params.userCode} (IDSL FLEET Trip Sheet)`;
 
   const text = [
     `Hello ${params.fullName},`,
@@ -104,7 +104,7 @@ export function renderPasswordRecoveryEmail(params: {
 
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:20px;border:1px solid #e5e7eb;border-radius:10px;background:#ffffff;color:#1f2937;">
-      <h2 style="margin:0 0 12px;color:#047857;font-size:18px;">Apex Fleet — Password Recovery</h2>
+      <h2 style="margin:0 0 12px;color:#047857;font-size:18px;">IDSL FLEET — Password Recovery</h2>
       <p style="margin:0 0 12px;font-size:14px;">Hello <strong>${safeName}</strong>,</p>
       <p style="margin:0 0 16px;font-size:14px;">Use the OTP below to reset the password for User ID <strong style="font-family:monospace;">${safeCode}</strong>.</p>
       <div style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:16px;">

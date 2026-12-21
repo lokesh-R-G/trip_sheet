@@ -16,7 +16,7 @@ import { defaultSmtpTransport } from './smtp.transport.js';
 export class EmailService {
   private transport: EmailTransport = defaultSmtpTransport;
 
-  constructor(private readonly repo: EmailRepository = emailRepository) {}
+  constructor(private readonly repo: EmailRepository = emailRepository) { }
 
   /**
    * Allows automated tests to inject an isolated test transport
@@ -59,7 +59,7 @@ export class EmailService {
       text: rendered.text,
       html: rendered.html,
       fromEmail: smtpStatus.config?.fromEmail || 'noreply@tripsheet.local',
-      fromName: smtpStatus.config?.fromName || 'Apex Fleet Trip Sheet',
+      fromName: smtpStatus.config?.fromName || 'IDSL FLEET Trip Sheet',
     });
   }
 
@@ -92,7 +92,7 @@ export class EmailService {
       text: rendered.text,
       html: rendered.html,
       fromEmail: smtpStatus.config?.fromEmail || 'noreply@tripsheet.local',
-      fromName: smtpStatus.config?.fromName || 'Apex Fleet Trip Sheet',
+      fromName: smtpStatus.config?.fromName || 'IDSL FLEET Trip Sheet',
     });
   }
 

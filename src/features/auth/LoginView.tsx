@@ -52,7 +52,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <Truck className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight">Apex Fleet — Trip Sheet</h1>
+              <h1 className="text-lg font-bold tracking-tight">IDSL FLEET — Trip Sheet</h1>
               <p className="text-xs text-emerald-100">Fleet Operations & Financial Control System</p>
             </div>
           </div>

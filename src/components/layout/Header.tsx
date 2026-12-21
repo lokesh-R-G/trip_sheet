@@ -106,15 +106,14 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header
-      className={`fixed top-0 right-0 z-20 h-16 bg-white border-b border-gray-200 transition-all duration-200 flex items-center justify-between px-6 ${
-        isSidebarCollapsed ? 'left-18' : 'left-64'
-      }`}
+      className={`fixed top-0 right-0 z-20 h-16 bg-white border-b border-gray-200 transition-all duration-200 flex items-center justify-between px-6 ${isSidebarCollapsed ? 'left-18' : 'left-64'
+        }`}
     >
       {/* Title & Breadcrumb */}
       <div className="flex flex-col justify-center">
         <div className="flex items-center gap-2 text-xs text-gray-500 font-medium">
           <span className="hover:text-emerald-700 cursor-pointer" onClick={() => onNavigate('dashboard')}>
-            Apex Fleet
+            IDSL FLEET
           </span>
           <span>/</span>
           <span className="text-gray-900 font-semibold capitalize">{currentPage.replace(/-/g, ' ')}</span>
